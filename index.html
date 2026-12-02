@@ -2544,9 +2544,10 @@ function parseEmail() {
     for (let m of cleanText.matchAll(/\b([A-Z]{2})[-\s]?(\d{1,2})\b/gi)) {
         const st = m[1].toUpperCase(), dist = m[2];
         const distNorm = String(parseInt(dist)); // strip leading zeros: "04" → "4"
-        // Skip if SH/SS/HD/SD precedes the number (already caught above)
-        const lookback = text.substring(Math.max(0, m.index - 5), m.index + m[0].length);
-        if (/S[HS]|HD|SD/i.test(lookback)) continue;
+        // Skip if the code in front of the number is a chamber code (SH/SS/HD/SD), as in "MI-SH-74" or "HD-27"
+        // (already caught above). Test the matched code itself, not the text around it: a wider lookback also
+        // hit ordinary words ending in "ss"/"sh" (Ross, Walsh, Congress) and silently dropped the next target.
+        if (/^(SH|SS|HD|SD)$/.test(st)) continue;
         // Skip if this match was inside parentheses in the original text (metadata, not a target)
         // Since cleanText has parens replaced with spaces, the index may shift slightly.
         // Check the original text around the match for enclosing parens.
@@ -2570,9 +2571,8 @@ function parseEmail() {
     // Pattern A: State + alphanumeric district (e.g. "MN 13A")
     for (let m of cleanText.matchAll(/\b([A-Z]{2})[-\s]?(\d{1,3}[A-Za-z])\b/gi)) {
         const st = m[1].toUpperCase(), dist = m[2].toUpperCase();
-        // Skip if SH/SS/HD/SD preceded this
-        const lookback = text.substring(Math.max(0, m.index - 5), m.index + m[0].length);
-        if (/S[HS]|HD|SD/i.test(lookback)) continue;
+        // Skip if the code in front of the district is a chamber code (SH/SS/HD/SD); see the note in step 3
+        if (/^(SH|SS|HD|SD)$/.test(st)) continue;
         // Look up in state house data
         for (let ch of ['SH', 'SS']) {
             const key = `${st}-${ch}`;
