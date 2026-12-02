@@ -2548,11 +2548,13 @@ function parseEmail() {
         // (already caught above). Test the matched code itself, not the text around it: a wider lookback also
         // hit ordinary words ending in "ss"/"sh" (Ross, Walsh, Congress) and silently dropped the next target.
         if (/^(SH|SS|HD|SD)$/.test(st)) continue;
-        // Skip if this match was inside parentheses in the original text (metadata, not a target)
-        // Since cleanText has parens replaced with spaces, the index may shift slightly.
-        // Check the original text around the match for enclosing parens.
+        // Skip if this match sits right after an open paren (metadata, not a target).
+        // m.index is a position in cleanText, so search cleanText. The original text is longer wherever a
+        // parenthetical or pipe segment was removed, and searching it at this position could land on an earlier
+        // "(FL-07)" and silently drop a later "FL-15". Closed parentheticals are already gone from cleanText,
+        // so this only catches a paren that was never closed.
         const matchStr = st + dist; // what we matched (approx)
-        const origIdx = text.indexOf('(' + st, Math.max(0, m.index - 5));
+        const origIdx = cleanText.indexOf('(' + st, Math.max(0, m.index - 5));
         if (origIdx !== -1 && origIdx < m.index + 5) {
             // Found an open paren right before this state code — it was parenthetical
             continue;
