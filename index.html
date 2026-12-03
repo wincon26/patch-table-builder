@@ -2575,7 +2575,9 @@ function readMessage(textIn, typed, fromBox) {
     });
 
     // people the message says not to call: left out by the reader; taken off here when they are on the list or in the table
-    const gone = excludedAlreadyHere(parsed.excluded, typed);
+    // (a failure in these two extra steps must not keep the message from being read)
+    let gone = {offers: [], after: [], handledNotes: []};
+    try { gone = excludedAlreadyHere(parsed.excluded, typed); } catch (e) { if (window.console) console.error(e); }
     const notes = parsed.notes.filter(n => gone.handledNotes.indexOf(n) === -1);
     const anything = parsed.found.length || parsed.ambiguous.length;
     const noMatch = parsed.notes.some(n => /^No match for /.test(n));
@@ -2589,7 +2591,12 @@ function readMessage(textIn, typed, fromBox) {
         : `<p><b>${fresh.length} ${plural(fresh.length, 'target')} found${pending.length > fresh.length ? ' and added to the list' : ''}:</b></p>` + peopleList(fresh));
     if (listed.length) parts.push(`<p class="muted">Already on the list: ${namesList(listed)}.</p>`);
     if (inTable.length) parts.push(`<p class="muted">Already in the table: ${namesList(inTable)}.</p>`);
-    parts.push(notesBox(notes.concat(cautionsFor(parsed.found))));
+    // somebody an email only mentions ("We met with Sen. Fetterman yesterday") is on the list like the others: said here
+    let mentions = [];
+    try { mentions = typed ? [] : mentionedOnly(parsed.found, text); } catch (e) { if (window.console) console.error(e); }
+    parts.push(notesBox(notes.concat(mentions.map(x => x.note), cautionsFor(parsed.found))));
+    const mentionOffers = mentions.filter(x => fresh.indexOf(x.person) !== -1).map(x => actBtn(`Take ${personName(x.person)} off the list`, () => takeOff([x.person], 'list'), '', true));
+    if (mentionOffers.length) parts.push(btnRow(mentionOffers.join('')));
     if (gone.offers.length) parts.push(`<p>${gone.offers.length === 1 ? 'That name is' : 'Some of those names are'} here already:</p>` + btnRow(gone.offers.join('')));
     const phones = phoneNotesFor(fresh);
     if (phones.length) parts.push(`<p class="muted">${phones.map(esc).join('<br>')}</p>`);
@@ -3146,6 +3153,32 @@ function removeCommand(rest) {
     say(`<p>"${esc(q)}" fits ${hits.length} people ${from === 'list' ? 'on the list' : 'in the table'}. Which one should go?</p>` +
         btnRow(hits.slice(0, 12).map(h => actBtn(`${personName(h)}, ${esc(whereOf(h))}`, () => take([h]))).join('') + (hits.length <= 12 ? actBtn(`All ${hits.length}`, () => take(hits)) : '') + actBtn('None of them', () => addMsg('system muted', 'Nothing was removed.'), 'quiet')));
     return true;
+}
+// Somebody an email names in a sentence that reports something and does not ask for calls ("We met with Sen.
+// Fetterman yesterday", "Rep. Golden is a yes"). The reader takes every name with a title for a target; when the
+// email has ordinary targets as well, a note points such a name out, so that a mention does not become a call.
+const MENTION_WORDS = /\b(?:met|meeting|spoke|spoken|talked|chatted|heard|thank(?:s|ed)?|according\s+to|per|cc(?:'d|ed)?|said|says|told|asked|confirmed|mentioned|saw|emailed|texted|visited|yesterday|last\s+(?:week|month|year|time|cycle|round)|earlier|already|previously|is\s+(?:a|an)\s+(?:yes|no|maybe|co-?sponsor|sponsor|supporter)|is\s+(?:on\s+board|with\s+us|committed|supportive|opposed)|staff(?:er|ers)?|chief\s+of\s+staff|scheduler)\b/i;
+const CALL_WORDS = /\b(?:call(?:s|ing)?|target(?:s|ing)?|patch(?:es|ing)?|contact(?:ing)?|reach(?:ing)?|add(?:ing)?|includ(?:e|es|ing)|also|plus|priority|focus)\b/i;
+function mentionedOnly(found, text) {
+    // (whether calls are asked for is judged on the whole sentence: "Rep. Foxx already said no, but we still want
+    // calls to her office" asks for them after the comma)
+    const sentenceOf = said => {
+        const line = String(text || '').replace(/\u2019/g, "'").split('\n').find(l => l.indexOf(said) !== -1);
+        if (!line) return said;
+        const at = line.indexOf(said);
+        const before = line.substring(0, at), after = line.substring(at + said.length);
+        const cutB = Math.max(before.lastIndexOf('. '), before.lastIndexOf('; '), before.lastIndexOf('! '), before.lastIndexOf('? '));
+        const ends = [after.indexOf('. '), after.indexOf('; '), after.indexOf('! '), after.indexOf('? ')].filter(i => i !== -1);
+        // (a piece that ends its sentence takes nothing from what follows it)
+        const rest = /[.;!?]$/.test(said) ? '' : (ends.length ? after.substring(0, Math.min.apply(null, ends)) : after);
+        return before.substring(cutB === -1 ? 0 : cutB + 2) + said + rest;
+    };
+    const only = found.filter(p => p._said && MENTION_WORDS.test(p._said) && !CALL_WORDS.test(sentenceOf(p._said)));
+    if (!only.length || only.length === found.length) return [];
+    return only.map(p => {
+        const said = p._said.replace(/\s+/g, ' ').trim().replace(/[.!?;,]+$/, '');
+        return {person: p, note: `${p.first} ${p.last} is named in a sentence that does not ask for calls: "${said.length > 90 ? said.slice(0, 87) + '...' : said}". Take ${p.last} off if that is only a mention.`};
+    });
 }
 // Take people off the list of waiting targets, or out of the table (which can be undone)
 function takeOff(people, from) {
@@ -3788,9 +3821,10 @@ function findCampaignSettings(text) {
 // ============================================================
 // "Do not call Sen. Tillis", "Collins and King, but not Murkowski", "skip Tillis for now", "everyone except Golden",
 // "Tillis (do not call)", or a list under "Do not call:". The reader used to add these people like any other.
-// When a message holds such wording it is now read twice: as it is, and with those words blanked out (by spaces,
-// so every position stays where it was). Whoever is only in the first reading is left out, and a note quotes the
-// words, so nobody is dropped without it being said. A message with no such wording is read exactly as before.
+// When a message holds such wording, the words are read on their own to see who they name, and those people are
+// left out, each with a note that quotes the words: nobody is dropped without it being said. Everybody else is
+// read from the message with those words blanked out (by spaces, so every position stays where it was), and
+// whoever only the message as it is has is kept too. A message with no such wording is read exactly as before.
 // (every pattern below stays on one line of the message: sameLine turns "any white space" into "space or tab")
 const sameLine = src => src.replace(/\\s/g, '[ \\t]');
 const EXCL_TITLE = '(?:(?:sens?|senators?|reps?|representatives?|congress(?:man|woman|member)|speaker|leader|del|delegate|assembly(?:man|woman|member)|gov|governor)\\.?\\s+)';
@@ -3940,9 +3974,14 @@ function exclusionSpans(text) {
 // not to call are left out: `excluded` lists them ([{label, people, candidates, quote, alsoListed, note}]), and each
 // has a note.
 function extractTargets(text, opts) {
-    const spans = exclusionSpans(text);
+    let spans = [];
+    try { spans = exclusionSpans(text); } catch (e) { spans = []; if (window.console) console.error(e); }
     if (!spans.length) return readTargets(text, opts);
     const all = readTargets(text, opts);
+    // (should this step ever fail on a message, the message is read as it always was, not left unread)
+    try { return withoutExcluded(text, opts, spans, all); } catch (e) { if (window.console) console.error(e); return all; }
+}
+function withoutExcluded(text, opts, spans, all) {
     // The same message with those words blanked out: what is left is who to call ("King, not Collins" reads as
     // "King"), and it shows who is named somewhere else as well.
     let blanked = text;
@@ -4032,6 +4071,7 @@ function readTargets(text, opts) {
     const names = nameWordIndex();
     const stripA = names.strip;
     let listItemNow = false;      // the piece being read is an item of a list, not a sentence (set in processChunk)
+    let sentenceNow = null;       // the piece being read, as written, when it is a sentence: kept with whoever it names (_said)
     let lineNow = -1;             // ...and the line of the email it is on
     const codeOnlyLine = new Map();   // people added by a district code with no name next to it -> where that code is: {line, start, end}
     let pieceNow = null;          // where the piece being read sits in the email: {start, end} (null when not known)
@@ -4064,6 +4104,7 @@ function readTargets(text, opts) {
         if (entry.ghost) return false;       // somebody who left is never added
         // where in the email: the conversation lists the targets in the order the email names them
         if (entry._at === undefined && pieceNow) entry._at = pieceNow.start;
+        if (sentenceNow && entry._said === undefined) entry._said = sentenceNow;
         const key = personKey(entry);
         resolvedNow.push(entry);
         if (!alreadyFound.has(key)) {
@@ -5134,7 +5175,7 @@ function readTargets(text, opts) {
         const before = namedTick;
         processChunk(pieceText, aggressive, info);
         lastNamedLine = namedTick > before ? lineNo : -1;
-        pieceNow = null; afterNamedNow = false;
+        pieceNow = null; afterNamedNow = false; sentenceNow = null;
     }
 
     const targetChunks = [];
@@ -5874,6 +5915,7 @@ function readTargets(text, opts) {
         let anyDone = false;
         const missed = [];
         listItemNow = aggressive && !sentencePiece;
+        sentenceNow = sentencePiece ? chunk : null;
         lineNow = info.lineNo === undefined ? -1 : info.lineNo;
         for (const g of groups) {
             const st = stateHint;
@@ -5914,7 +5956,7 @@ function readTargets(text, opts) {
             if (done) { anyDone = true; namedTick++; }
             else missed.push(g);
         }
-        listItemNow = false; lineNow = -1;
+        listItemNow = false; lineNow = -1; sentenceNow = null;
         // An item with no state of its own that turned out to be from another state: the state above belonged to
         // that one target, it is not a label for the rest of the list ("FL Moody; David Rouzer; Rep. Scott")
         if (hintFrom === 'carried' && !persistentFromHeading && resolvedNow.some(p => p.state !== persistentStateHint)) persistentWeak = true;
