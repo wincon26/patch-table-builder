@@ -2475,6 +2475,7 @@ function routeMessage(text) {
         if (handleChatReply(t)) return;
         // Not an answer. A change ("remove Tillis") is carried out and the question is asked again;
         if (runCommand(t, true)) { if (chatCurrentItem) showQuestion(chatCurrentItem, true); return; }
+        if (smallTalk(t)) return;
         // so is a new name ("Sen. Tillis too").
         const open = chatCurrentItem, waiting = pendingAmbiguous;
         const extra = extractTargets(t, typedOpts());
@@ -2491,13 +2492,40 @@ function routeMessage(text) {
             return;
         }
         const tried = narrowCandidates(open.candidates, t);
-        say(tried && !tried.list.length ? `<p>None of them fits "${esc(t)}". Pick one of the choices, or type "skip".</p>`
-            : `<p>I could not read "${esc(t)}" as an answer. Pick one of the choices, type a state, a first name or a district, or type "skip".</p>`);
+        say(open.candidates.length === 1 ? `<p>I could not read "${esc(t)}" as an answer. Type "yes" to add ${personName(open.candidates[0])}, or "skip".</p>`
+            : (tried && !tried.list.length ? `<p>None of them fits "${esc(t)}". Pick one of the choices, or type "skip".</p>`
+            : `<p>I could not read "${esc(t)}" as an answer. Pick one of the choices, type a state, a first name or a district, or type "skip".</p>`));
         showQuestion(open, true);
         return;
     }
     if (short && runCommand(t, false)) return;
+    if (short && smallTalk(t)) return;
     readMessage(text, short);
+}
+// "wait", "fine", "see", "still": everyday words that are also somebody's last name (Rep. Wait, Rep. Fine, Rep. See).
+// Typed alone they are taken as words. When the word is a name on file, the answer shows who that is, with a
+// button to add them: nobody goes on the list because of a "wait".
+const SMALL_TALK = /^(?:wait|ok wait|no wait|wait no|hold on|hold up|hang on|hold|stop|fine|ready|see|i see|still|well|right|good|best|love|love it|long|short|low|small|rich|sorry|oops|whoops|hmm+|hm|um+|uh+|huh|yikes|ugh|lol|haha|whatever|anyway|one sec(?:ond)?|just a sec(?:ond)?|one moment|brb|my bad|test(?:ing)?|go|start|continue|again|later|maybe|really|back|more)[.!?]*$/i;
+function smallTalk(t) {
+    if (!SMALL_TALK.test(t)) return false;
+    const word = t.replace(/[.!?]+$/, '');
+    let r = null;
+    try { r = extractTargets('Targets:\n' + word, {typed: true}); } catch (e) { r = null; }
+    const people = r ? r.found.concat.apply(r.found, r.ambiguous.map(a => a.candidates)) : [];
+    if (!people.length) { addMsg('system muted', 'OK. Nothing was changed.'); return true; }
+    say(`<p>I took "${esc(word)}" as a word, not as a target. It is also a name on my list:</p><div class="people">${people.slice(0, 6).map(p => personLine(p)).join('')}</div>` +
+        btnRow(people.slice(0, 6).map(p => actBtn(`Add ${personName(p)}`, () => { sayDone(addToList(p)); renderPendingTargets(); if (chatCurrentItem) showQuestion(chatCurrentItem, true); }, '', true)).join('')));
+    return true;
+}
+// "what's on the list?", "show the table": where things stand
+function statusMessage() {
+    const pending = pendingList(), open = (chatCurrentItem ? 1 : 0) + pendingAmbiguous.length;
+    const ppd = getGoal(), days = getDays();
+    say(`<p>${esc(tableSummary())}</p>` +
+        (pending.length ? `<p><b>${pending.length} ${plural(pending.length, 'target')} waiting to be added:</b></p>` + peopleList(pending) : '<p class="muted">Nothing is waiting to be added.</p>') +
+        (open ? `<p>${open} ${plural(open, 'question')} still open.</p>` : '') +
+        `<p class="muted">Call settings: ${ppd} ${plural(ppd, 'patch', 'patches')} per office per day for ${days} ${plural(days, 'day')}.</p>` +
+        (pending.length && !open ? btnRow(`<button type="button" class="primary add-pending" onclick="confirmAddTargets()">Add ${pending.length} to the table</button>`) : ''));
 }
 function typedOpts() {
     const opts = {typed: true};
@@ -2546,6 +2574,9 @@ function readMessage(textIn, typed, fromBox) {
         else { pending.push(t); fresh.push(t); }
     });
 
+    // people the message says not to call: left out by the reader; taken off here when they are on the list or in the table
+    const gone = excludedAlreadyHere(parsed.excluded, typed);
+    const notes = parsed.notes.filter(n => gone.handledNotes.indexOf(n) === -1);
     const anything = parsed.found.length || parsed.ambiguous.length;
     const noMatch = parsed.notes.some(n => /^No match for /.test(n));
     const q = pendingAmbiguous.length;
@@ -2558,7 +2589,8 @@ function readMessage(textIn, typed, fromBox) {
         : `<p><b>${fresh.length} ${plural(fresh.length, 'target')} found${pending.length > fresh.length ? ' and added to the list' : ''}:</b></p>` + peopleList(fresh));
     if (listed.length) parts.push(`<p class="muted">Already on the list: ${namesList(listed)}.</p>`);
     if (inTable.length) parts.push(`<p class="muted">Already in the table: ${namesList(inTable)}.</p>`);
-    parts.push(notesBox(parsed.notes.concat(cautionsFor(parsed.found))));
+    parts.push(notesBox(notes.concat(cautionsFor(parsed.found))));
+    if (gone.offers.length) parts.push(`<p>${gone.offers.length === 1 ? 'That name is' : 'Some of those names are'} here already:</p>` + btnRow(gone.offers.join('')));
     const phones = phoneNotesFor(fresh);
     if (phones.length) parts.push(`<p class="muted">${phones.map(esc).join('<br>')}</p>`);
     if (changed) parts.push(rowUpdateOffer());
@@ -2567,7 +2599,8 @@ function readMessage(textIn, typed, fromBox) {
         // a few words that read like a name or a district, or a sentence
         const words = text.trim().toLowerCase().replace(/[^a-z0-9'\s-]/g, ' ').split(/\s+/).filter(Boolean);
         const nameLike = typed && words.length <= 4 && !words.some(w => SENTENCE_WORDS.has(w));
-        if (settings.patches || settings.days) parts.push('<p>I found no targets in that message.</p>');
+        if (gone.after.length) parts.push('');
+        else if (settings.patches || settings.days) parts.push('<p>I found no targets in that message.</p>');
         else if (parsed.notes.length) parts.push(noMatch ? '<p class="muted">Try the last name with its state ("AL Daniels") or the district ("AL HD-86", "OH-13").</p>' : '');
         else parts.push(nameLike ? `<p>I have nobody on file for "${esc(text.trim())}". Try the last name with its state ("AL Daniels") or the district ("AL HD-86", "OH-13").</p>` + webOffer(text.trim())
             : `<p>I found no targets in that. ${typed ? 'Type a name or a district, paste the client\'s email, or type "help".' : 'If the email names them in an unusual way, type them one to a line, for example "Sen. Collins" or "OH-13".'}</p>`);
@@ -2575,8 +2608,9 @@ function readMessage(textIn, typed, fromBox) {
     if (q && !(typed && q === 1)) parts.push(`<p>${q === 1 ? 'One name needs' : q + ' names need'} your answer.</p>`);
     else if (!q && !typed && pending.length && anything) parts.push(readyLine());
     const html = parts.filter(Boolean).join('');
-    if (html) addMsg(typed && fresh.length && !parsed.notes.length && !totalNote.length && !q ? 'resolved' : 'system', html);
+    if (html) addMsg(typed && fresh.length && !notes.length && !totalNote.length && !q ? 'resolved' : 'system', html);
     renderPendingTargets();
+    gone.after.forEach(fn => fn());
     if (q) askNext();
 }
 // The line about the call settings in the reply to an email
@@ -2865,7 +2899,7 @@ function handleChatReply(textArg) {
     if (!text) return false;
     const low = text.toLowerCase().replace(/[.!]+$/, '');
     if (/^(?:skip all|skip (?:the )?(?:rest|others|them all|everything)|skip all of them)$/.test(low)) { skipAllChat(); return true; }
-    if (/^(?:skip|skip (?:it|this|that|this one|that one|him|her)|none|neither|none of (?:them|these|those)|no ?one|nobody|not sure|no idea|i don'?t know|don'?t know|dunno|pass|leave (?:it|that|him|her)(?: out)?|n\/a|next)$/.test(low)) { skipQuestion(); return true; }
+    if (/^(?:skip|skip (?:it|this|that|this one|that one|him|her)|none|neither|none of (?:them|these|those)|no ?one|nobody|not sure|no idea|i don'?t know|don'?t know|dunno|pass|leave (?:it|that|him|her)(?: out)?|n\/a|next|never ?mind|forget (?:it|that)|cancel|not now)$/.test(low)) { skipQuestion(); return true; }
     if (item.candidates.length === 1 && /^(?:yes|y|yep|yeah|sure|ok|okay|correct|right|please|do it|add (?:him|her|them|it)|yes please|go ahead)$/.test(low)) { resolveQuestion([item.candidates[0]]); return true; }
     if (/^(?:no|n|nope|no thanks)$/.test(low)) { skipQuestion(); return true; }
     // "Rick and Tim", "FL and SC": several of them, each one clear
@@ -2990,7 +3024,8 @@ function confirmAddTargets() {
 
 // ---- Changes typed into the conversation. Returns true when the message was one.
 function runCommand(t, duringQuestion) {
-    const low = t.toLowerCase().replace(/[.!]+$/, '').trim();
+    // ("csv please", "can you export?", "undo, thanks": the polite words around a command are not part of it)
+    const low = t.toLowerCase().replace(/[.!?]+$/, '').replace(/[,\s]+(?:please|pls|plz|thanks|thank you|thx)$/, '').replace(/^(?:please|pls|can you|could you|would you|will you)\s+(?:please\s+)?/, '').trim();
     // the answer to a yes-or-no question just asked ("Add them all to the table?")
     if (yesNo) {
         const q = yesNo;
@@ -3001,7 +3036,16 @@ function runCommand(t, duringQuestion) {
     }
     if (/^(?:help|\?+|what can (?:you|i) (?:do|type|say|ask)|how does this work|commands)$/.test(low)) { helpMessage(); return true; }
     if (/^undo(?: that| it)?$/.test(low)) { undoLast(); return true; }
-    if (/^(?:export|download|save)(?: (?:the|a|as|to))?(?: (?:csv|table|file|spreadsheet|patch table))?$|^csv$/.test(low)) { exportCSV(); return true; }
+    if (/^(?:export|download|save)(?: (?:it|the|a|as|to))?(?: (?:csv|table|file|spreadsheet|patch table))?$|^(?:the )?csv$|^(?:give|get|send) me (?:the|a) (?:csv|file|table|export|spreadsheet|patch table)$/.test(low)) { exportCSV(); return true; }
+    // "what's on the list?", "show the table", "how many?": where things stand
+    if (/^(?:(?:show|see|view|what'?s|what is|whats)(?: me)?(?: (?:on|in))?(?: (?:the|my))? (?:list|table|status|summary)|(?:the )?(?:list|status|summary|table)|how many(?:(?: are| do (?:we|i) have))?(?: (?:on|in))?(?: the)?(?: (?:list|table))?|where are we|what do (?:we|i|you) have(?: so far)?)$/.test(low)) { statusMessage(); return true; }
+    if (low === 'clear' || low === 'clear it' || low === 'empty') {
+        const n = pendingList().length;
+        if (n && entries.length) say('<p>Clear what?</p>' + btnRow(actBtn(`The list (${n} waiting)`, () => { cancelParse(); addMsg('system muted', `Took all ${n} off the list.`); }) + actBtn(`The table (${entries.length} ${plural(entries.length, 'row')})`, () => clearAll()) + actBtn('Neither', () => addMsg('system muted', 'Nothing was changed.'), 'quiet')));
+        else if (n) { cancelParse(); addMsg('system muted', `Took all ${n} off the list.`); }
+        else clearAll();
+        return true;
+    }
     if (/^(?:start over|start again|start fresh|new email|new list|reset)$/.test(low)) { startOver(); return true; }
     if (/^(?:clear|empty|wipe)(?: (?:the|out the))? table$|^clear (?:all|everything)$/.test(low)) { clearAll(); return true; }
     if (/^(?:clear|empty)(?: the)? list$/.test(low)) { const n = pendingList().length; cancelParse(); addMsg('system muted', n ? `Took all ${n} off the list.` : 'The list is already empty.'); return true; }
@@ -3014,12 +3058,20 @@ function runCommand(t, duringQuestion) {
     }
     // "remove Collins", "drop CA-11"; "no Collins" and "not Tillis" too, when a name follows (a capital letter)
     m = t.match(/^(?:please\s+)?(remove|drop|delete|take\s+out|take\s+off|cut|lose|not|no|without|minus|except)\s+(.+)$/i);
-    if (m && (!/^(?:not|no|without|minus|except)$/i.test(m[1]) || (/^[A-Z\u00C0-\u00DE]/.test(m[2]) && m[2].split(/\s+/).length <= 4))) {
+    // ("not Collins, King" and "not Collins but King" are read as a message: Collins goes, King is a target)
+    if (m && !(/^(?:not|no)$/i.test(m[1]) && /,|\bbut\b/i.test(m[2])) && (!/^(?:not|no|without|minus|except)$/i.test(m[1]) || (/^[A-Z\u00C0-\u00DE]/.test(m[2]) && m[2].split(/\s+/).length <= 4))) {
         if (removeCommand(m[2])) return true;
     }
-    m = t.match(/^(?:who(?:'s|\s+is|\s+are|\s+represents|\s+holds|\s+has)|look\s*up|find|search(?:\s+for)?|show\s+me|(?:what(?:'s|\s+is)\s+)?(?:the\s+)?(?:phone|number|phone\s+number)\s+(?:for|of))\s+(.+?)\??$/i);
-    if (m) { lookupOnly(m[1]); return true; }
+    m = t.match(/^(?:who(?:'s|\s+is|\s+are|\s+represents|\s+holds|\s+has)|look\s*up|find|search(?:\s+for)?|show\s+me|do\s+(?:you|we)\s+have|have\s+you\s+got|is\s+there(?:\s+an?)?|(?:what(?:'s|\s+is)\s+)?(?:the\s+)?(?:phone|number|phone\s+number)\s+(?:for|of))\s+(.+?)\??$/i);
+    if (m && !/^(?:the\s+)?(?:list|table|status|summary)$/i.test(m[1])) { lookupOnly(m[1]); return true; }
     if (tryLoadCommand(t)) return true;
+    // "40", "change it to 40": patches or days?
+    m = low.match(/^(?:(?:change|make|set)\s+(?:it\s+|that\s+)?(?:to\s+)?)?(\d{1,4})$/);
+    if (m && !duringQuestion) {
+        const n = parseInt(m[1]);
+        say(`<p>${n} what?</p>` + btnRow(actBtn(`${n} patches per office per day`, () => routeMessage(`${n} patches a day`)) + actBtn(`${n} ${plural(n, 'day')}`, () => routeMessage(`${n} days`)) + actBtn('Neither', () => addMsg('system muted', 'Nothing was changed.'), 'quiet')));
+        return true;
+    }
     if (trySettingsOnly(t)) return true;
     if (/^(?:add (?:them|these|those|all|it|everyone|everybody)(?: all)?(?: (?:in|to (?:the )?(?:table|list|sheet)))?|add (?:all )?to (?:the )?table|put (?:them|it) in(?: the table)?|confirm)$/.test(low)) {
         if (pendingList().length) confirmAddTargets();
@@ -3040,12 +3092,13 @@ function runCommand(t, duringQuestion) {
 }
 function helpMessage() {
     say(`<p>What I understand:</p><ul>` +
-        `<li>A pasted email, or a list of names and districts: I read the targets and the call settings.</li>` +
+        `<li>A pasted email, or a list of names and districts: I read the targets and the call settings. Anybody the email says not to call is left out, and I say so.</li>` +
         `<li>"add AL Daniels", "OH-13", "Sen. Collins": more targets.</li>` +
-        `<li>"remove Collins": takes somebody off the list or out of the table.</li>` +
+        `<li>"remove Collins", "King, not Collins", "Budd instead of Tillis": takes somebody off the list or out of the table.</li>` +
         `<li>"40 patches, 3 days": changes the call settings.</li>` +
         `<li>"all Ohio state senators", "the whole US Senate", "Texas House Republicans": a full group.</li>` +
         `<li>"who is NY-14?": looks somebody up without adding them.</li>` +
+        `<li>"what's on the list?": where things stand.</li>` +
         `<li>"add to table", "export", "undo", "start over".</li></ul>` +
         `<p class="muted">${esc(dataFreshnessLine())}</p>`);
 }
@@ -3088,23 +3141,46 @@ function removeCommand(rest) {
         say(`<p>Nobody called "${esc(q)}" is on the list or in the table, so nothing was removed.</p>`);
         return true;
     }
-    const take = people => {
-        if (from === 'list') {
-            window._pendingConfirmTargets = pendingList().filter(x => !people.some(p => samePerson(p, x)));
-            renderPendingTargets();
-            addMsg('system muted', `Took ${namesList(people)} off the list.`);
-        } else {
-            saveUndo(`removing ${people.map(p => p.first + ' ' + p.last).join(', ')} from the table`);
-            entries = entries.filter(x => !people.some(p => samePerson(p, x)));
-            fixSenatorTargets();
-            render();
-            say(`<p>Removed ${namesList(people)} from the table. ${esc(tableSummary())}</p>` + btnRow(undoButton()));
-        }
-    };
+    const take = people => takeOff(people, from);
     if (hits.length === 1) { take(hits); return true; }
     say(`<p>"${esc(q)}" fits ${hits.length} people ${from === 'list' ? 'on the list' : 'in the table'}. Which one should go?</p>` +
         btnRow(hits.slice(0, 12).map(h => actBtn(`${personName(h)}, ${esc(whereOf(h))}`, () => take([h]))).join('') + (hits.length <= 12 ? actBtn(`All ${hits.length}`, () => take(hits)) : '') + actBtn('None of them', () => addMsg('system muted', 'Nothing was removed.'), 'quiet')));
     return true;
+}
+// Take people off the list of waiting targets, or out of the table (which can be undone)
+function takeOff(people, from) {
+    if (from === 'list') {
+        window._pendingConfirmTargets = pendingList().filter(x => !people.some(p => samePerson(p, x)));
+        renderPendingTargets();
+        addMsg('system muted', `Took ${namesList(people)} off the list.`);
+    } else {
+        saveUndo(`removing ${people.map(p => p.first + ' ' + p.last).join(', ')} from the table`);
+        entries = entries.filter(x => !people.some(p => samePerson(p, x)));
+        fixSenatorTargets();
+        render();
+        say(`<p>Removed ${namesList(people)} from the table. ${esc(tableSummary())}</p>` + btnRow(undoButton()));
+    }
+}
+// People a message says not to call who are on the list or in the table already. In a typed message ("King, not
+// Collins") they are taken off, as "remove Collins" would do. For a pasted email a button offers it.
+// Returns what goes into the reply, and what is to be done once the reply has been shown.
+function excludedAlreadyHere(excluded, typed) {
+    const offers = [], after = [], handledNotes = [];
+    (excluded || []).forEach(x => {
+        const here = list => list.filter(e => x.candidates.some(c => samePerson(c, e)));
+        const onList = here(pendingList()), inTable = here(entries);
+        if (!onList.length && !inTable.length) return;
+        if (typed) {
+            // (a name that fits several people here is asked about, as "remove Smith" is)
+            if (onList.length + inTable.length > 1 && !x.people.length) { after.push(() => removeCommand(x.label.replace(/"/g, ''))); }
+            else { if (onList.length) after.push(() => takeOff(onList, 'list')); if (inTable.length) after.push(() => takeOff(inTable, 'table')); }
+            handledNotes.push(x.note);
+        } else {
+            onList.forEach(e => offers.push(actBtn(`Take ${personName(e)} off the list`, () => takeOff([e], 'list'), '', true)));
+            inTable.forEach(e => offers.push(actBtn(`Remove ${personName(e)} from the table`, () => takeOff([e], 'table'), '', true)));
+        }
+    });
+    return {offers, after, handledNotes};
 }
 // "40 patches, 3 days": new call settings and nothing else
 function trySettingsOnly(t) {
@@ -3707,6 +3783,232 @@ function findCampaignSettings(text) {
     return {patches, days, asTotal, alsoTotal, usedFigure};
 }
 
+// ============================================================
+// NAMES A MESSAGE SAYS NOT TO CALL
+// ============================================================
+// "Do not call Sen. Tillis", "Collins and King, but not Murkowski", "skip Tillis for now", "everyone except Golden",
+// "Tillis (do not call)", or a list under "Do not call:". The reader used to add these people like any other.
+// When a message holds such wording it is now read twice: as it is, and with those words blanked out (by spaces,
+// so every position stays where it was). Whoever is only in the first reading is left out, and a note quotes the
+// words, so nobody is dropped without it being said. A message with no such wording is read exactly as before.
+// (every pattern below stays on one line of the message: sameLine turns "any white space" into "space or tab")
+const sameLine = src => src.replace(/\\s/g, '[ \\t]');
+const EXCL_TITLE = '(?:(?:sens?|senators?|reps?|representatives?|congress(?:man|woman|member)|speaker|leader|del|delegate|assembly(?:man|woman|member)|gov|governor)\\.?\\s+)';
+// "do not CALL", "no CALLS TO", "not INCLUDING", "skip THE": what may stand between the excluding words and the name
+const EXCL_FILL = '(?:(call(?:s|ing)?|contact(?:ing)?|includ(?:e|ing)|target(?:s|ing)?|patch(?:es|ing)?|reach(?:ing)?|add(?:ing)?|do(?:ing)?|list(?:ing)?|worry(?:ing)?\\s+about|bother(?:ing)?(?:\\s+with)?)\\s+)?(?:(?:to|into|for|on|the|any|either|both|our|your|their)\\s+)*';
+// Words that take a whole list ("do not call A, B or C"); a bare "not" or "no" takes what follows up to the next
+// comma ("A, not B, C").
+const EXCL_WIDE = '(?:do|does|did|should|will|would|can|could|must|is|are|was|were|am)\\s+not|(?:do|does|did|should|wo|would|ca|could|is|are|was|were)n[\'’]?t|cannot|never\\s+mind(?:\\s+about)?|never|no\\s+longer|no\\s+need\\s+(?:to|for)|forget(?:ting)?(?:\\s+about)?|scratch(?:ing)?|nix(?:ing)?|cut(?:ting)?|pull(?:ing)?|delet(?:e|ing)|tak(?:e|ing)\\s+(?:out|off)|skip(?:ping)?|exclud(?:e|es|ed|ing)|except(?:ing|\\s+for)?|minus|omit(?:ting)?|leav(?:e|ing)\\s+(?:out|off)|remov(?:e|ing)|drop(?:ping)?|hold(?:ing)?\\s+off\\s+on|instead\\s+of|rather\\s+than|other\\s+than';
+const EXCL_LEAD = new RegExp(sameLine('\\b(?:(' + EXCL_WIDE + ')|(?:not|no))\\s+' + EXCL_FILL + '(?:[:\\-–—]\\s*)?'), 'gi');
+const EXCL_TITLE_START = new RegExp(sameLine('^' + EXCL_TITLE), 'i');
+// "Tillis (do not call)", "Tillis: skip", "Tillis - not this round": the words come after the name
+const EXCL_TAIL = new RegExp(sameLine('\\s*(?:[:–—]|\\s-|\\()\\s*(?:please\\s+)?(?:do\\s+not\\s+(?:call|include|contact)|don[\'’]?t\\s+(?:call|include|contact)|skip|excluded?|removed?|dropped|drop|not\\s+this\\s+(?:round|time|week)|no\\s+calls?)\\b[^)\\n;.]*\\)?'), 'gi');
+// "Tillis is not a target", "Collins and King should be removed": the words come after the names, as a statement
+const EXCL_SAID = new RegExp(sameLine('\\s+(?:(?:is|are|was|were)\\s+(?:not\\s+(?:a\\s+target|targets|on\\s+(?:the|this|our)\\s+list|included|in\\s+scope|part\\s+of\\s+this)|off\\s+(?:the|this|our)\\s+list|out\\s+(?:for\\s+)?this\\s+(?:round|time|week))|(?:should|can|will|may|must|needs?\\s+to|has\\s+to|have\\s+to)\\s+(?:not\\s+be\\s+(?:called|included|contacted|targeted|patched)|be\\s+(?:removed|dropped|excluded|skipped|left\\s+(?:out|off)|taken\\s+off)))\\b'), 'gi');
+// "leave Tillis out", "take Tillis off the list"
+const EXCL_AROUND = new RegExp(sameLine('\\b(?:leav(?:e|ing)|tak(?:e|ing)|keep(?:ing)?)\\s+(?:[^\\n.;,]|\\b(?:sen|rep|dr|mr|mrs|ms|jr|sr|st)\\.){2,60}?\\s+(?:out|off)(?:\\s+(?:of\\s+)?(?:this|it|the\\s+list|this\\s+list|for\\s+now|this\\s+(?:round|time|week)))?(?=\\s*(?:$|[\\n.;,!)]))'), 'gi');
+// A line that is nothing but a heading for people who are not to be called: the lines under it are theirs
+const EXCL_HEAD = /^\s*(?:please\s+)?(?:(?:the\s+)?(?:do[\s-]+not|don['’]?t)[\s-]+(?:call|include|contact|target)|(?:to\s+)?(?:skip|exclude|remove|drop|leave\s+(?:out|off))|excluded|exclusions?|removed|removals?|dropped|no[\s-]+calls?(?:\s+(?:to|for))?|not\s+(?:this\s+(?:round|time|week)|targets?|included|calling|to\s+call)|off\s+(?:the\s+list|limits)|on\s+hold|(?:targets?|members?|offices?|names?|people|legislators?|senators?|reps?|representatives?|those|ones)\s+(?:not\s+to\s+(?:call|include|contact|target)|to\s+(?:skip|exclude|remove|drop|leave\s+(?:out|off))))(?:\s+list)?(?:\s+(?:the\s+following|these(?:\s+\w+)?|the\s+below|below|for\s+now|this\s+(?:round|time|week)))?\s*[:\-–—]?\s*$/i;
+const EXCL_ABBREV = /(?:^|[\s(])(?:sens?|reps?|dr|mr|mrs|ms|jr|sr|st|hon|gov|lt|col|gen|del|asm|cong|no|vs|etc|inc|co|corp|dept|approx|est|(?:[A-Za-z]\.)*[A-Za-z])$/i;
+// A capital letter after "not" that is no name: "Not Monday", "No Friday calls", "Not Sure"
+const EXCL_NOT_A_NAME = /^(?:(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)days?|January|February|March|April|May|June|July|August|September|October|November|December|I|We|You|They|He|She|It|The|This|That|These|Those|Please|Thanks|Sure|Yet|Now|Today|Tomorrow|Tonight|All|Any|Many|Most|Some|Every|Everyone|Anyone|Only|Just|Until|Before|After|Urgent|Applicable|Available|Needed|Required|Yes|No|OK)\b/;
+
+// Where the words that follow an excluding word stop: the end of the sentence or line, "but", a new instruction
+// ("skip Tillis and call Budd"), and for a bare "not" the next comma.
+function exclusionEnd(text, from, wide, inParen) {
+    let lineEnd = text.indexOf('\n', from);
+    if (lineEnd === -1) lineEnd = text.length;
+    const seg = text.substring(from, lineEnd);
+    let cut = seg.length;
+    const stopAt = i => { if (i >= 0 && i < cut) cut = i; };
+    for (let i = 0; i < seg.length; i++) {
+        const ch = seg[i];
+        if (ch === ';' || ch === '!' || ch === '?' || (ch === ')' && inParen)) { stopAt(i); break; }
+        if (ch === '.') {
+            const rest = seg.substring(i + 1);
+            if (rest.trim() && !/^["')\]]*\s+["'(]*[A-Z0-9À-Þ]/.test(rest)) continue;       // "U.S.", a figure
+            if (EXCL_ABBREV.test(seg.substring(Math.max(0, i - 8), i))) continue;                      // "Sen. Tillis"
+            stopAt(i); break;
+        }
+    }
+    stopAt(seg.search(/(?:,\s*|\s+)(?:but|however|though|although|while|whereas)\b|\s+[-–—]\s+/i));
+    stopAt(seg.search(/(?:,\s*|\s+)(?:(?:and|then|so|just)\s+)?(?:please\s+)?(?:do\s+)?(?:call|include|add|target|keep|contact|use|patch|focus\s+on|stick\s+(?:to|with))\s/i));
+    if (!wide) stopAt(seg.search(/,(?!\s*(?:or|nor)\b)/i));
+    return from + cut;
+}
+// Where the sentence that holds position `at` begins (never before the start of its line)
+function exclusionClauseStart(text, at) {
+    const lineStart = text.lastIndexOf('\n', at - 1) + 1;
+    for (let i = at - 1; i >= lineStart; i--) {
+        const ch = text[i];
+        if (ch === ';' || ch === '!' || ch === '?') return i + 1;
+        if (ch === '.' && /^\s+["'(]*[A-Z0-9À-Þ]/.test(text.substring(i + 1, at + 1)) && !EXCL_ABBREV.test(text.substring(Math.max(lineStart, i - 8), i))) return i + 1;
+    }
+    return lineStart;
+}
+// The stretches of a message that speak of people who are not to be called: [{start, end, quote}], in order
+function exclusionSpans(text) {
+    const spans = [];
+    const quoteOf = (a, b) => { const q = text.substring(a, b).replace(/\s+/g, ' ').trim(); return q.length > 90 ? q.slice(0, 87) + '...' : q; };
+    const add = (start, end, quote) => { if (end > start) spans.push({start, end, quote: quote || quoteOf(start, end), own: !!quote}); };
+    const leadAt = [];
+    let m;
+    // (a regular expression with the "g" flag keeps its place between calls: each one starts from the beginning here)
+    EXCL_LEAD.lastIndex = 0;
+    while ((m = EXCL_LEAD.exec(text)) !== null) {
+        const at = m.index, nameAt = at + m[0].length;
+        const lineStart = text.lastIndexOf('\n', at - 1) + 1;
+        const before = text.substring(lineStart, at);
+        // "don't skip Tillis", "do not exclude Collins": two of them make a yes. "Why not Collins?" is one too.
+        if (/(?:\bnot|n['’]?t|\bnever|\bno|\bwithout|\bwhy)\s+$/i.test(before)) continue;
+        const rest = text.substring(nameAt, nameAt + 80).replace(EXCL_TITLE_START, '');
+        if (!/^(?:[A-ZÀ-Þ][A-Za-zÀ-ÿ'’.-]*|[A-Z]{2}[-\s]?(?:\d|AL\b|[HS]D\b|S[HS]\b|CD\b))/.test(rest)) continue;
+        if (EXCL_NOT_A_NAME.test(rest)) continue;
+        // "do not call Sen. Collins' Bangor office" speaks of one office, not of the senator
+        if (/^[A-Z\u00C0-\u00DE][A-Za-z\u00C0-\u00FF.-]*(?:[ \t]+[A-Z\u00C0-\u00DE][A-Za-z\u00C0-\u00FF.-]*)?(?:['’]s|s['’]|['’])(?=[ \t]+[A-Za-z])/.test(rest)) continue;
+        // "Skip Daly" is a senator: an excluding word that is somebody's first name, right in front of their last name
+        const leadWord = m[0].trim();
+        if (/^[A-Z][a-z]+$/.test(leadWord) && rest === text.substring(nameAt, nameAt + 80)) {
+            const next = (rest.match(/^[A-Z\u00C0-\u00DE][A-Za-z\u00C0-\u00FF'’-]*/) || [''])[0];
+            if (next && findByLastName(next).some(p => p.first.toLowerCase().split(/[\s.]+/)[0] === leadWord.toLowerCase())) continue;
+        }
+        const inParen = (before.match(/\(/g) || []).length > (before.match(/\)/g) || []).length;
+        const wide = !!(m[1] || m[2]);       // a verb phrase takes the whole list; a bare "not" stops at the next comma
+        add(at, exclusionEnd(text, nameAt, wide, inParen));
+        leadAt.push(at);
+    }
+    EXCL_TAIL.lastIndex = 0;
+    while ((m = EXCL_TAIL.exec(text)) !== null) {
+        // the one name in front of it: back to the last comma, semicolon, "and" / "or", or the start of the line
+        // ("One change: please do not call Sen. Tillis" is the form above: the name comes after the words)
+        if (leadAt.some(at => at >= m.index && at < m.index + m[0].length)) continue;
+        const lineStart = text.lastIndexOf('\n', m.index - 1) + 1;
+        const head = text.substring(lineStart, m.index);
+        const brk = Math.max(head.lastIndexOf(','), head.lastIndexOf(';'), head.search(/\s(?:and|or|&)\s(?!.*\s(?:and|or|&)\s)/i));
+        const itemStart = lineStart + (brk === -1 ? 0 : brk + 1);
+        if (text.substring(itemStart, m.index).trim()) add(itemStart, m.index + m[0].length);
+    }
+    EXCL_SAID.lastIndex = 0;
+    while ((m = EXCL_SAID.exec(text)) !== null) {
+        const clauseStart = exclusionClauseStart(text, m.index);
+        const head = text.substring(clauseStart, m.index);
+        let from = 0;
+        if (/^[ \t]+(?:is|was)\b/i.test(m[0])) {
+            // "Collins, King, Tillis is not a target": said of the one name in front of it
+            const brk = Math.max(head.lastIndexOf(','), head.search(/\s(?:and|or|&|but)\s(?!.*\s(?:and|or|&|but)\s)/i));
+            from = brk === -1 ? 0 : brk + 1;
+        } else {
+            // "Collins and King are in, and Tillis should be removed": said of what follows the last "and" / "but"
+            // that has a statement of its own in front of it. "Collins, King, and Tillis should be removed": of all three.
+            const joins = [];
+            const joinRe = /,?\s+(?:and|but)\s+/gi;
+            let j;
+            while ((j = joinRe.exec(head)) !== null) joins.push(j);
+            for (let k = joins.length - 1; k >= 0; k--) {
+                if (/\b(?:is|are|was|were|will|has|have|had|should|can|may|must|do|does|did|stay|stays|remain|remains)\b/i.test(head.substring(0, joins[k].index))) { from = joins[k].index + joins[k][0].length; break; }
+            }
+        }
+        // (the note quotes the statement to its end: "Sen. Collins should not be called before noon")
+        if (head.substring(from).trim()) add(clauseStart + from, m.index + m[0].length, quoteOf(clauseStart + from, exclusionEnd(text, m.index + m[0].length, true, false)));
+    }
+    EXCL_AROUND.lastIndex = 0;
+    while ((m = EXCL_AROUND.exec(text)) !== null) add(m.index, m.index + m[0].length);
+    // a heading, and the lines under it up to an empty line, another heading or the closing
+    const lines = text.split('\n');
+    let pos = 0;
+    for (let i = 0; i < lines.length; i++) {
+        const lineStart = pos;
+        pos += lines[i].length + 1;
+        if (!EXCL_HEAD.test(lines[i]) || !lines[i].trim()) continue;
+        let end = pos - 1, j = i + 1, p = pos;
+        while (j < lines.length && lines[j].trim() && !/:\s*$/.test(lines[j]) && !/^\s*(?:thanks|thank\s+you|best|regards|cheers|sincerely|talk\s+soon)\b/i.test(lines[j])) { end = p + lines[j].length; p += lines[j].length + 1; j++; }
+        if (j > i + 1) add(lineStart, end, quoteOf(lineStart, lineStart + lines[i].length));
+    }
+    spans.sort((a, b) => a.start - b.start);
+    const merged = [];
+    spans.forEach(s => {
+        const last = merged[merged.length - 1];
+        if (last && s.start <= last.end) {
+            if (s.end > last.end) last.end = s.end;
+            if (s.own && !last.own) { last.quote = s.quote; last.own = true; }
+            else if (!last.own) last.quote = quoteOf(last.start, last.end);
+        } else merged.push({start: s.start, end: s.end, quote: s.quote, own: s.own});
+    });
+    return merged;
+}
+// Find the targets named in a piece of text (see readTargets below for what comes back). People the message says
+// not to call are left out: `excluded` lists them ([{label, people, candidates, quote, alsoListed, note}]), and each
+// has a note.
+function extractTargets(text, opts) {
+    const spans = exclusionSpans(text);
+    if (!spans.length) return readTargets(text, opts);
+    const all = readTargets(text, opts);
+    // The same message with those words blanked out: what is left is who to call ("King, not Collins" reads as
+    // "King"), and it shows who is named somewhere else as well.
+    let blanked = text;
+    spans.forEach(sp => { blanked = blanked.substring(0, sp.start) + blanked.substring(sp.start, sp.end).replace(/[^\n]/g, ' ') + blanked.substring(sp.end); });
+    // (a line left with nothing but a full stop would read as an empty line, and an empty line can end a list of
+    // targets: such a line keeps the shape of its words instead, every letter an "x", which names nobody)
+    const linesBefore = text.split('\n');
+    blanked = blanked.split('\n').map((line, i) => (line !== linesBefore[i] && !/[A-Za-z0-9À-ÿ]/.test(line)) ? linesBefore[i].replace(/[A-Za-z0-9À-ÿ]/g, 'x') : line).join('\n');
+    const kept = readTargets(blanked, opts);
+    const key = p => `${p.first}|${p.last}|${p.phone}`;
+    const keptKeys = new Set(kept.found.map(key));
+    // Both readings together. Where they differ on a name, the one without the excluding words counts; whoever is
+    // only in the message as it is stays in (unless the excluding words name them, below), so that blanking words
+    // out can never drop anybody without it being said.
+    const found = kept.found.slice(), ambiguous = kept.ambiguous.slice();
+    const askedIn = (list, p) => list.some(a => a.candidates.some(c => key(c) === key(p)));
+    all.found.forEach(p => { if (!keptKeys.has(key(p)) && !askedIn(kept.ambiguous, p)) found.push(p); });
+    all.ambiguous.forEach(k => {
+        if (kept.ambiguous.some(x => x.sig === k.sig || x.context === k.context) || k.candidates.some(c => keptKeys.has(key(c)))) return;
+        ambiguous.push(k);
+    });
+    const excluded = [], gone = new Set(), goneAsk = new Set(), check = [];
+    const leaveOut = (p, sp) => {
+        if (gone.has(key(p))) return;
+        gone.add(key(p));
+        excluded.push({label: `${p.first} ${p.last}`, people: [p], candidates: [p], quote: sp.quote, alsoListed: keptKeys.has(key(p))});
+    };
+    spans.forEach(sp => {
+        // Who these words name: read on their own, the way a typed line is read
+        let named = {found: [], ambiguous: []};
+        try { named = readTargets('Targets:\n' + text.substring(sp.start, sp.end), Object.assign({}, opts || {}, {typed: true})); } catch (e) { /* they name nobody */ }
+        named.found.forEach(p => leaveOut(p, sp));
+        named.ambiguous.forEach(a => {
+            const names = new Set(a.candidates.map(key));
+            // a name that fits several people on file ("not Collins"): the one of them the message has as a target
+            if (!a.former) {
+                const listed = found.filter(p => names.has(key(p)) && !gone.has(key(p)));
+                if (listed.length === 1) leaveOut(listed[0], sp);
+                else if (listed.length > 1) check.push(`The message says "${sp.quote}", and ${listed.length} of its targets fit that (${listed.map(p => p.first + ' ' + p.last).join(', ')}). Nobody was left out for it: check who is meant.`);
+            }
+            // ...and the question about that name is not asked
+            ambiguous.forEach(k => {
+                if (goneAsk.has(k.sig) || !k.candidates.every(c => names.has(key(c)))) return;
+                goneAsk.add(k.sig);
+                excluded.push({label: `"${k.context}"`, people: [], candidates: k.candidates, quote: sp.quote, alsoListed: kept.ambiguous.some(x => x.sig === k.sig)});
+            });
+        });
+        // Read from these very words, by position: a district whose state stands in a heading ("not HD-29")
+        all.found.forEach(p => { if (p._at !== undefined && p._at >= sp.start && p._at < sp.end && !keptKeys.has(key(p))) leaveOut(p, sp); });
+    });
+    // A question that only comes up because of those words, about somebody who is left out by name ("Sen. Sanders
+    // (do not call)", where two people could be Sen. Sanders): not asked either
+    ambiguous.forEach(k => {
+        if (!goneAsk.has(k.sig) && !kept.ambiguous.some(x => x.sig === k.sig) && k.candidates.some(c => gone.has(key(c)))) goneAsk.add(k.sig);
+    });
+    // The words name nobody on file: the message as it is
+    if (!excluded.length && !check.length) return all;
+    excluded.forEach(x => { x.note = `Left out ${x.label}: the message says "${x.quote}"${x.alsoListed ? ', although the name is also in its list of targets' : ''}.`; });
+    return {
+        found: found.filter(p => !gone.has(key(p))),
+        ambiguous: ambiguous.filter(k => !goneAsk.has(k.sig)),
+        notes: excluded.map(x => x.note).concat(check, kept.notes),
+        excluded
+    };
+}
+
 // Find the targets named in a piece of text. Returns the people found, the names that need a question, and notes
 // about anything that looked like a target but could not be placed (so it is shown, not silently dropped).
 // It only reads: nothing on the page is changed here, so the email reader and the "Adjust targets" box can both use it.
@@ -3714,7 +4016,7 @@ function findCampaignSettings(text) {
 // typed line, so "Sen. Young (IN)" typed there is asked about instead of being taken for the member of Congress).
 // opts.typed: one line typed into the conversation. A capitalised name on it that matches nobody is reported,
 // as it is in a list under "Targets:".
-function extractTargets(text, opts) {
+function readTargets(text, opts) {
     // "NV AD-7", or "AD 12" in an email about an Assembly: an Assembly District is what this tool calls HD. (The
     // same length, so every position in the email stays where it was.)
     if (/\bAD[-\s]?\d/.test(text)) {
