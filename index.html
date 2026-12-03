@@ -2368,19 +2368,61 @@ function parseEmail() {
         }
     }
 
-    let found = [];
-    const alreadyFound = new Set();
     pendingAmbiguous = [];
     resolvedEntries = [];
 
-    // Extract campaign settings
+    readCampaignSettings(text);
+
+    const parsed = extractTargets(text);
+    const found = parsed.found;
+    pendingAmbiguous = parsed.ambiguous;
+
+    // Finalize
+    resolvedEntries = found;
+    window._resolvedForTest = found; // Expose for test harness
+    // Clear chat messages from any previous parse
+    const chatMsgs = document.getElementById('chatMessages');
+    if (chatMsgs) chatMsgs.innerHTML = '';
+    
+    if (pendingAmbiguous.length) {
+        // Always show the info panel so the chat is visible
+        const infoEl = document.getElementById('extractedInfo');
+        infoEl.style.display = '';
+        document.getElementById('extractedPatches').textContent = document.getElementById('patchesPerDay').value;
+        document.getElementById('extractedDays').textContent = document.getElementById('campaignDays').value;
+        document.getElementById('extractedTotal').textContent = document.getElementById('totalPatches').textContent;
+        // Show any already-found targets (but don't add to table yet — wait for confirmation)
+        if (found.length) {
+            document.getElementById('targetsList').innerHTML = found.map(t => `<div class="item">✓ ${t.first} ${t.last} (${t.state}) — ${t.title} — ${t.phone}</div>`).join('');
+        } else {
+            document.getElementById('targetsList').innerHTML = '';
+        }
+        showParserChat();
+    } else {
+        finalizeParse(found);
+    }
+}
+
+// Read patches per day and campaign days from the email and put them in the Campaign Settings boxes.
+// A box is only changed when the email gives a figure for it.
+function readCampaignSettings(text) {
+    const s = findCampaignSettings(text);
+    if (s.patches) document.getElementById('patchesPerDay').value = s.patches;
+    if (s.days) document.getElementById('campaignDays').value = s.days;
+    calcTotal();
+}
+
+// Work out patches per day and the number of calling days from the wording of an email.
+// Returns {patches, days}; a value is null when the email does not give it.
+function findCampaignSettings(text) {
     const ones = {zero:0,one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19};
     const tens = {twenty:20,thirty:30,forty:40,fifty:50,sixty:60,seventy:70,eighty:80,ninety:90};
     function parseNum(str) {
         if (!str) return null;
-        const n = parseInt(str);
-        if (!isNaN(n)) return n;
+        // Figures: "50", "1,500", "2.5"
+        if (/^\d/.test(str)) { const n = parseFloat(str.replace(/,/g, '')); return isNaN(n) ? null : n; }
         const s = str.toLowerCase().replace(/[-\s]+/g,' ').trim();
+        if (/^(a )?couple( of)?$/.test(s)) return 2;
         if (ones[s] !== undefined) return ones[s];
         if (tens[s] !== undefined) return tens[s];
         // Handle compounds: "forty five", "twenty-one"
@@ -2400,20 +2442,84 @@ function parseEmail() {
         }
         return null;
     }
-    // Build regex that catches digits or written numbers before patches/days/weeks
-    const numWordPattern = '(\\d+|(?:(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|and|a)(?:[\\s-]+(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|and))*))';
-    const patchMatch = text.match(new RegExp(numWordPattern + '\\s*patches?', 'i'));
-    if (patchMatch) { const v = parseNum(patchMatch[1]); if (v) document.getElementById('patchesPerDay').value = v; }
-    const weeksMatch = text.match(new RegExp(numWordPattern + '\\s*weeks?', 'i'));
-    const daysMatch = text.match(new RegExp(numWordPattern + '\\s*days?', 'i'));
-    if (weeksMatch) {
-        const w = parseNum(weeksMatch[1]);
-        if (w) document.getElementById('campaignDays').value = w * 5;
-    } else if (daysMatch) {
-        const d = parseNum(daysMatch[1]);
-        if (d) document.getElementById('campaignDays').value = d;
+    // A number is a figure or a written number, and it has to start a word: without that, "phone patches" was
+    // read as "one patches", "via patches" and "extra days" as a number that could not be read (which also hid the
+    // real figure further down), and "1,500 patches" as 500.
+    const unit = 'one|two|three|four|five|six|seven|eight|nine';
+    const teen = 'ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen';
+    const ten = 'twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety';
+    const small = '(?:(?:' + ten + ')(?:[\\s-]+(?:' + unit + '))?|' + teen + '|' + unit + ')';
+    const numWord = '(?:(?:a|' + unit + ')[\\s-]+hundred(?:[\\s-]+(?:and[\\s-]+)?' + small + ')?|' + small + '|(?:a[\\s-]+)?couple(?:[\\s-]+of)?)';
+    const NUM = '\\b(\\d{1,3}(?:,\\d{3})+|\\d+(?:\\.\\d+)?|' + numWord + ')';
+
+    // Patches per day: the first figure in front of "patches" ("50 patches", "40 phone patches", "25 patch-throughs")
+    let patches = null;
+    const patchRe = new RegExp(NUM + '[\\s-]*(?:(?:phone|live|completed|successful|connected)[\\s-]+)?patch(?:es|[\\s-]?throughs?|[\\s-]?calls?)(?![a-z])', 'gi');
+    for (const m of text.matchAll(patchRe)) {
+        const v = parseNum(m[1]);
+        if (v && v >= 1) { patches = Math.round(v); break; }
     }
-    calcTotal();
+
+    // Days: a figure in front of "days" or "weeks" ("2 days", "5-day", "3 business days", "2 weeks", "two-week").
+    // What the words around it say decides whether it is how long the calls run:
+    //   'no'    a start date, a deadline for something else, or the past: "we launch in 2 weeks", "2 weeks from now",
+    //           "can you turn this around in 5 days", "in 2 weeks we can add more", "5 days ago"
+    //   'weak'  "in 2 days" / "within 2 weeks" with none of that: used only when nothing clearer is given
+    //   'rate'  "3 days a week": days in each week, multiplied by the number of weeks
+    //   'plain' everything else: "for 5 days", "2 days", "over 2 weeks"
+    const approx = '(?:(?:about|around|roughly|approximately|just|only|under|over|the\\s+next|the|another)\\s+)*(?:\\d+(?:\\.\\d+)?\\s*(?:-|\u2013|to|or)\\s*)?$';
+    const leadIn = '(?:\\s+[a-z\'\u2019]+){0,4}\\s+(?:in|within|after)\\s+' + approx;
+    // "we launch in 2 weeks": when it starts
+    const startLead = new RegExp('\\b(?:start\\w*|launch\\w*|begin\\w*|began|kick\\w*\\s+(?:\\w+\\s+)?off|kick-?off|go\\w*\\s+live|live|commenc\\w+|roll\\w*\\s+out|ready)' + leadIn);
+    // "can you turn this around in 5 days", "let me know in 2 days": a deadline for something else
+    const replyLead = new RegExp('\\b(?:turn\\w*(?:\\s+\\w+){0,2}\\s+around|(?:get|got|hear|heard|write|circle|report|check)\\w*\\s+back|respon\\w+|repl(?:y|ies|ied)|follow\\w*\\s+up|deliver\\w*|send\\w*|sent|approv\\w+|review\\w*|decid\\w+|know|updat\\w+|answer\\w*|confirm\\w*)' + leadIn);
+    const weakLead = new RegExp('\\b(?:in|within|after)\\s+' + approx);
+    const notADuration = /^\s*(?:ago\b|from\s+(?:now|today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|out\b|away\b|later\b|(?:'|\u2019)?s?\s*notice\b|old\b)/;
+    // "in 2 weeks we can add more": a wait before something else happens
+    const thenClause = /^\s*,?\s*(?:we|i|they|you|he|she|it|there|our|then)\b/;
+    function kindOf(m, isDays) {
+        const before = text.substring(Math.max(0, m.index - 80), m.index).toLowerCase().split(/[.!?;\n]/).pop();
+        const after = text.substring(m.index + m[0].length, m.index + m[0].length + 24).toLowerCase();
+        if (notADuration.test(after)) return 'no';
+        if (isDays && /^\s*(?:(?:a|per|each|every)\s+|\/\s*)(?:week|wk)\b/.test(after)) return 'rate';
+        if (startLead.test(before) || replyLead.test(before)) return 'no';
+        if (weakLead.test(before)) return thenClause.test(after) ? 'no' : 'weak';
+        return 'plain';
+    }
+    const first = {};
+    const note = (key, v) => { if (first[key] === undefined) first[key] = v; };
+    const weekRe = new RegExp(NUM + '[\\s-]*(?:(?:full|whole)[\\s-]+)?(?:weeks?|wks?)\\b(?![\\s-]?days?\\b)', 'gi');
+    for (const m of text.matchAll(weekRe)) {
+        const v = parseNum(m[1]);
+        if (v) note('weeks-' + kindOf(m, false), v);
+    }
+    const dayRe = new RegExp(NUM + '[\\s-]*(?:(?:business|working|calendar|full|calling|consecutive)[\\s-]+)?(?:week[\\s-]?)?days?\\b', 'gi');
+    for (const m of text.matchAll(dayRe)) {
+        const v = parseNum(m[1]);
+        if (v) note('days-' + kindOf(m, true), v);
+    }
+    if (first['weeks-plain'] === undefined && /\b(?:for|over|lasting)\s+a\s+(?:full\s+|whole\s+)?week\b/i.test(text)) first['weeks-plain'] = 1;
+    if (first['days-plain'] === undefined && /\b(?:for|over)\s+a\s+(?:single\s+|full\s+)?day\b/i.test(text)) first['days-plain'] = 1;
+
+    // Weeks count as 5 calling days each (or as many days a week as the email says); weeks go before days,
+    // as they always have, and a clear length goes before an "in 2 weeks".
+    const perWeek = first['days-rate'] !== undefined && first['days-rate'] <= 7 ? first['days-rate'] : null;
+    let days = null;
+    if (first['weeks-plain'] !== undefined) days = first['weeks-plain'] * (perWeek || 5);
+    else if (first['days-plain'] !== undefined) days = first['days-plain'];
+    else if (perWeek) days = perWeek;
+    else if (first['weeks-weak'] !== undefined) days = first['weeks-weak'] * 5;
+    else if (first['days-weak'] !== undefined) days = first['days-weak'];
+    if (days !== null) days = Math.max(1, Math.round(days));
+    return {patches, days};
+}
+
+// Find the targets named in a piece of text. Returns the people found and the names that need a question.
+// It only reads: nothing on the page is changed here, so the email reader and the "Adjust targets" box can both use it.
+function extractTargets(text) {
+    let found = [];
+    const alreadyFound = new Set();
+    const ambiguous = [];
 
     function addIfNew(entry) {
         const key = `${entry.first}-${entry.last}-${entry.phone}`;
@@ -2447,7 +2553,7 @@ function parseEmail() {
         });
         if (uniquePeople.length === 1) { addIfNew(uniquePeople[0]); return; }
         // Truly ambiguous — ask
-        pendingAmbiguous.push({context: contextLabel, candidates: uniquePeople});
+        ambiguous.push({context: contextLabel, candidates: uniquePeople});
     }
 
     // Clean text for district code parsers: strip parenthetical metadata and pipe-delimited district info
@@ -2658,7 +2764,6 @@ function parseEmail() {
     // 4. Context-aware name matching
     // Strategy: detect the "targets section" of the email and only do aggressive name matching there.
     // Outside the targets section, only match if there's a strong signal (title like "Sen." or state abbreviation + name).
-    const stateAbbrevs = new Set(Object.keys(senators));
     const rawLines = text.split(/\n/).map(s => s.trim()).filter(Boolean);
 
     // The people writing the email are not targets. A greeting on line one ("John," / "Hi Riley,") and the name
@@ -3045,30 +3150,7 @@ function parseEmail() {
         cl.split(/[,;]+/).map(s => s.trim()).filter(Boolean).forEach(chunk => processChunk(chunk, forceAggressive));
     }
 
-    // Finalize
-    resolvedEntries = found;
-    window._resolvedForTest = found; // Expose for test harness
-    // Clear chat messages from any previous parse
-    const chatMsgs = document.getElementById('chatMessages');
-    if (chatMsgs) chatMsgs.innerHTML = '';
-    
-    if (pendingAmbiguous.length) {
-        // Always show the info panel so the chat is visible
-        const infoEl = document.getElementById('extractedInfo');
-        infoEl.style.display = '';
-        document.getElementById('extractedPatches').textContent = document.getElementById('patchesPerDay').value;
-        document.getElementById('extractedDays').textContent = document.getElementById('campaignDays').value;
-        document.getElementById('extractedTotal').textContent = document.getElementById('totalPatches').textContent;
-        // Show any already-found targets (but don't add to table yet — wait for confirmation)
-        if (found.length) {
-            document.getElementById('targetsList').innerHTML = found.map(t => `<div class="item">✓ ${t.first} ${t.last} (${t.state}) — ${t.title} — ${t.phone}</div>`).join('');
-        } else {
-            document.getElementById('targetsList').innerHTML = '';
-        }
-        showParserChat();
-    } else {
-        finalizeParse(found);
-    }
+    return {found, ambiguous};
 }
 
 // Fix senator targets: only use Sn2 if both senators from same state are listed
