@@ -2675,6 +2675,8 @@ const nickExpand = {
 function firstMatch(dbFirst, inputFirst) {
     const a = dbFirst.toLowerCase(), b = inputFirst.toLowerCase();
     if (a.startsWith(b) || b.startsWith(a)) return true;
+    // Initials, with or without full stops: "C.H." / "CH" / "C. H."
+    if (a.replace(/[\s.]/g, '') === b.replace(/[\s.]/g, '')) return true;
     // Short forms: Bob/Robert, Hank/Henry (compared with the first word of the name on file: "Robert C.")
     const a1 = a.split(/[\s.]+/).filter(Boolean)[0] || a, b1 = b.split(/[\s.]+/).filter(Boolean)[0] || b;
     if ((nickExpand[b1] || []).includes(a1) || (nickExpand[a1] || []).includes(b1)) return true;
@@ -3149,6 +3151,12 @@ function findCampaignSettings(text) {
 // opts.stateLevel: the list being built already holds state legislators (the "Adjust targets" box passes this, so
 // "Sen. Young (IN)" typed there is asked about instead of being taken for the member of Congress).
 function extractTargets(text, opts) {
+    // "NV AD-7", or "AD 12" in an email about an Assembly: an Assembly District is what this tool calls HD. (The
+    // same length, so every position in the email stays where it was.)
+    if (/\bAD[-\s]?\d/.test(text)) {
+        const assemblyEmail = /\bassembl/i.test(text);
+        text = text.replace(/\b((?:CA|NV|NY|WI|NJ|California|Nevada|New York|Wisconsin|New Jersey)[-\s])?AD(?=[-\s]?\d{1,3}[A-Za-z]?\b)/g, (m, st) => (st || assemblyEmail) ? (st || '') + 'HD' : m);
+    }
     let found = [];
     const alreadyFound = new Set();
     const ambiguous = [];
@@ -3159,15 +3167,29 @@ function extractTargets(text, opts) {
     const stripA = names.strip;
     let listItemNow = false;      // the piece being read is an item of a list, not a sentence (set in processChunk)
     let lineNow = -1;             // ...and the line of the email it is on
-    const codeOnlyLine = new Map();   // people added by a district code with no name next to it -> the line of that code
+    const codeOnlyLine = new Map();   // people added by a district code with no name next to it -> where that code is: {line, start, end}
+    let pieceNow = null;          // where the piece being read sits in the email: {start, end} (null when not known)
     const lineStarts = [0];
     for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) lineStarts.push(i + 1);
     function lineOf(pos) { let lo = 0, hi = lineStarts.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (lineStarts[mid] <= pos) lo = mid; else hi = mid - 1; } return lo; }
     // add the members a district code stands for; with no name written next to the code, remember its line
-    function addByCode(entry, pos, named) {
+    function addByCode(entry, pos, named, end) {
         const isNew = addIfNew(entry);
-        if (isNew && !named) codeOnlyLine.set(personKey(entry), lineOf(pos));
+        // (in "Targets: PA-03" the word in front of the code is a heading, not somebody's name)
+        const hasName = !!named && String(named).split(/\s+/).some(w => { const k = stripA(w).replace(/[.,]/g, ''); return names.last.has(k) || names.first.has(k); });
+        if (isNew && !hasName) codeOnlyLine.set(personKey(entry), {line: lineOf(pos), start: pos, end: end || pos});
         return isNew;
+    }
+    // "Sen. Hardy, Addison-1" / "Rep. Evans, PA-03": a district written with no name of its own, in the piece being
+    // read or right next to it (nothing but a comma between them), says which of several people is meant. A code
+    // further along the line is a target of its own: in "Congressman Carter; Rep. Mejia; GA-1" the GA-1 at the end
+    // used to settle "Carter" without a word.
+    function codeNextToPiece(c) {
+        const rec = codeOnlyLine.get(personKey(c));
+        if (!rec || rec.line !== lineNow) return false;
+        if (!pieceNow) return true;
+        const gap = rec.end <= pieceNow.start ? noParensRaw.substring(rec.end, pieceNow.start) : (rec.start >= pieceNow.end ? noParensRaw.substring(pieceNow.end, rec.start) : '');
+        return !/[A-Za-z0-9\u00C0-\u024F]/.test(gap);
     }
 
     let resolvedNow = [];         // the people the piece being read turned out to name (new on the list or not)
@@ -3214,7 +3236,7 @@ function extractTargets(text, opts) {
             if (!listItemNow) return true;
             // "Sen. Hardy, Addison-1" / "Rep. Evans, PA-03": the district on the same line, written with no name
             // of its own, says which one is meant
-            if (onList.some(c => codeOnlyLine.get(personKey(c)) === lineNow)) return true;
+            if (onList.some(codeNextToPiece)) return true;
         }
         // Truly ambiguous: ask, once per set of people
         const sig = uniquePeople.map(personKey).sort().join('\n');
@@ -3480,7 +3502,9 @@ function extractTargets(text, opts) {
         // only when the words next to the code read like a person's name
         const ws = q.trim().split(' ').filter(w => w.length > 1 && !distSkip.has(w));
         if (!ws.length || !ws.some(w => names.last.has(w)) || !ws.every(w => names.last.has(w) || names.first.has(w))) return;
-        addNote(`${label}: the email says "${nm.trim()}", but the seat is held by ${who}, who ${was} added. If ${nm.trim()} is a separate target, add that name on its own.`);
+        // (the name as written, without a heading word in front of the code: "Targets: CA HD 12 Stefani")
+        const shown = nm.trim().split(/\s+/).filter(w => { const p = plainName(w); return p.length > 1 && !distSkip.has(p); }).join(' ');
+        addNote(`${label}: the email says "${shown}", but the seat is held by ${who}, who ${was} added. If ${shown} is a separate target, add that name on its own.`);
     }
     // ---- Looking names up as if the people who left within the last year were still on file
     // A name is looked up among the people on file and, with them, the people who left lately, each standing where
@@ -3543,7 +3567,7 @@ function extractTargets(text, opts) {
         // list item when a district on the same line, written with no name of its own, put them there (the same
         // rules as for people on file)
         const onList = real.filter(c => alreadyFound.has(personKey(c)));
-        if (onList.length && (!listItemNow || onList.some(c => codeOnlyLine.get(personKey(c)) === lineNow))) return true;
+        if (onList.length && (!listItemNow || onList.some(codeNextToPiece))) return true;
         const cands = [], texts = [];
         const push = c => { if (c && !cands.some(x => personKey(x) === personKey(c))) cands.push(c); };
         let tail = '';
@@ -3675,6 +3699,14 @@ function extractTargets(text, opts) {
         if (found.some(r => r.level.startsWith('US'))) return true;
         if (congressMemo === null) {
             congressMemo = /\(\s*(?:D|R|I|DFL|Dem|Rep|GOP|Ind)\.?\s*[-\u2013,\/]\s*[A-Z]{2}\b|\bcongress|\bU\.?S\.?\s+(?:house|senate|sens?|reps?)\b/i.test(text)
+                // "Senator Cassidy (LA)", "Rep. Golden (ME)": a member of Congress from that state has the name and
+                // the title, and nobody in that state's legislature does. (It used to count only once that line had
+                // been read, so a name above it was treated differently from a name below it.)
+                || [...text.matchAll(/\b(Sen(?:ator)?|Rep(?:resentative)?)\.?[ \t]+([A-Z\u00C0-\u00DE][A-Za-z\u00C0-\u024F\u1E00-\u1EFF'-]+)[ \t]*\([ \t]*([A-Z]{2})[ \t]*\)/g)].some(m => {
+                    if (!stateAbbrevs.has(m[3]) || !names.last.has(stripA(m[2]))) return false;
+                    const sen = /^Sen/i.test(m[1]), who = findByLastName(m[2], m[3], null);
+                    return who.some(r => sen ? r.level === 'US Senate' : r.level.startsWith('US House')) && !who.some(r => r.level.includes(sen ? 'State Senate' : 'State House'));
+                })
                 || [...new Set(text.match(/\b[A-Z][A-Za-z'-]{2,}\b/g) || [])].some(w => {
                     if (!names.last.has(stripA(w))) return false;
                     const who = findByLastName(w, null, null);
@@ -3723,7 +3755,7 @@ function extractTargets(text, opts) {
             }
             continue;
         }
-        members.forEach(({key, leg}) => { if (isVacant(leg)) vacantNote(label); else addByCode(legEntry(key, leg), h.start, !!nm); });
+        members.forEach(({key, leg}) => { if (isVacant(leg)) vacantNote(label); else addByCode(legEntry(key, leg), h.start, nm, h.end); });
         if (places.length === 1) codeNameNote(h.st, places[0].ch, places[0].d, members.map(x => x.leg), nm);
     }
 
@@ -3747,7 +3779,7 @@ function extractTargets(text, opts) {
             const filtered = membersNamed(legs, nm, x => x);
             if (filtered.length) legs = filtered;
         }
-        legs.forEach(leg => { if (isVacant(leg)) vacantNote(`${st}-${chamber}-${dist}`); else addByCode(legEntry(key, leg), m.index, !!nm); });
+        legs.forEach(leg => { if (isVacant(leg)) vacantNote(`${st}-${chamber}-${dist}`); else addByCode(legEntry(key, leg), m.index, nm, m.index + m[0].length); });
         codeNameNote(st, chamber, dist, legs, [nm, nameBefore(codeText, m.index)].filter(Boolean).join(' '));
     }
 
@@ -3803,7 +3835,7 @@ function extractTargets(text, opts) {
                 continue;
             }
         }
-        finalMatches.forEach(({key, st, leg}) => { if (isVacant(leg)) vacantNote(`${st} ${prefix}-${dist}`); else addByCode(legEntry(key, leg), m.index, !!nameContext); });
+        finalMatches.forEach(({key, st, leg}) => { if (isVacant(leg)) vacantNote(`${st} ${prefix}-${dist}`); else addByCode(legEntry(key, leg), codeStart, nameContext, codeEnd); });
         if (finalMatches.length) codeNameNote(finalMatches[0].st, chamber, dist, finalMatches.map(x => x.leg), nameContext);
     }
 
@@ -3872,7 +3904,7 @@ function extractTargets(text, opts) {
         }
         if (hit.vacant) { vacantNote(`${st}-${String(parseInt(m[2]))}`); continue; }
         const nmHere = [nameAfter(cleanText, m.index + m[0].length), nameBefore(cleanText, m.index)].filter(Boolean).join(' ');
-        addByCode(houseEntry(st, hit.rep), m.index, !!nmHere);
+        addByCode(houseEntry(st, hit.rep), m.index, nmHere, m.index + m[0].length);
         // (not for "in 2 weeks" kept as IN-02 because that member is named in the email: that is not a code with a name)
         if (m[1] === st || /[-]|CD/i.test(m[0])) codeNameNote(st, 'CD', hit.rep.d, [hit.rep], nmHere);
     }
@@ -4127,7 +4159,7 @@ function extractTargets(text, opts) {
     // ---- Lines into pieces
     // A line is first cut into sentences (so "We start in 5 days. Schmidt (KS-02)" gives the name its own piece),
     // then at commas and semicolons outside parentheses.
-    const noSplitAfter = /(?:^|[\s(])(?:sens?|reps?|dr|mr|mrs|ms|jr|sr|st|hon|gov|lt|col|gen|del|asm|cong|no|vs|etc|inc|co|corp|dept|approx|est|u\.s|d\.c|a\.m|p\.m|e\.g|i\.e|[A-Za-z])$/i;
+    const noSplitAfter = /(?:^|[\s(])(?:sens?|reps?|dr|mr|mrs|ms|jr|sr|st|hon|gov|lt|col|gen|del|asm|cong|no|vs|etc|inc|co|corp|dept|approx|est|u\.s|d\.c|a\.m|p\.m|e\.g|i\.e|(?:[A-Za-z]\.)*[A-Za-z])$/i;
     function splitSentences(s) {
         const parts = [];
         let start = 0, depth = 0;
@@ -4139,6 +4171,9 @@ function extractTargets(text, opts) {
                 const rest = s.substring(i + 1);
                 if (!/^["')\]]*\s+["'(]*[A-Z0-9\u00C0-\u00DE]/.test(rest)) continue;
                 if (ch === '.' && noSplitAfter.test(s.substring(Math.max(0, i - 8), i))) continue;
+                // "House Min. Leader Jeffries", "Sen. Maj. Whip": an abbreviated title (it used to cut the line after
+                // "Min." and add Rep. Min)
+                if (ch === '.' && /(?:^|[\s(])(?:min|maj|asst)$/i.test(s.substring(Math.max(0, i - 8), i)) && /^\s+(?:Leader|Whip|Floor|Caucus|Chair)/.test(rest)) continue;
                 parts.push(s.substring(start, i + 1));
                 start = i + 1;
             }
@@ -4199,6 +4234,31 @@ function extractTargets(text, opts) {
             chunks.forEach((c, i) => out.push({text: c, listHead: i === 0 && chunks.length > 1 && chunks.slice(1).some(looksLikeName)}));
         });
         return out;
+    }
+
+    // Where a piece sits in the email. (The pieces of a line are cut from it from left to right.)
+    const pieceCursor = new Map();
+    function spanOfPiece(pieceText, lineNo) {
+        if (lineNo === undefined || lineNo < 0 || lineNo >= lineStarts.length) return null;
+        const ls = lineStarts[lineNo];
+        let le = nameText.indexOf('\n', ls); if (le === -1) le = nameText.length;
+        const lineText = nameText.substring(ls, le);
+        let at = lineText.indexOf(pieceText, pieceCursor.get(lineNo) || 0);
+        if (at === -1) at = lineText.indexOf(pieceText);
+        if (at === -1) return null;
+        pieceCursor.set(lineNo, at + pieceText.length);
+        return {start: ls + at, end: ls + at + pieceText.length};
+    }
+    let afterNamedNow = false;    // the piece before this one, on the same line, named somebody ("Schatz, Min this week")
+    let namedTick = 0, lastNamedLine = -1;
+    // One piece of a line, read from the top
+    function readPiece(pieceText, lineNo, aggressive, info) {
+        pieceNow = spanOfPiece(pieceText, lineNo);
+        afterNamedNow = lineNo !== undefined && lastNamedLine === lineNo;
+        const before = namedTick;
+        processChunk(pieceText, aggressive, info);
+        lastNamedLine = namedTick > before ? lineNo : -1;
+        pieceNow = null; afterNamedNow = false;
     }
 
     const targetChunks = [];
@@ -4275,7 +4335,7 @@ function extractTargets(text, opts) {
         let res = findByLastName(last, st, first).concat(formerGhosts(last, st, first));
         if (res.length > 1 && first) {
             const f = stripA(first);
-            const exactFirst = res.filter(r => { const rf = stripA(r.first); return rf === f || rf.split(/[\s.]+/)[0] === f; });
+            const exactFirst = res.filter(r => { const rf = stripA(r.first); return rf === f || rf.split(/[\s.]+/)[0] === f || rf.replace(/[\s.]/g, '') === f.replace(/[\s.]/g, ''); });
             if (exactFirst.length) res = exactFirst;
         }
         return res;
@@ -4402,6 +4462,11 @@ function extractTargets(text, opts) {
             const forms = [chunkNoParens.match(/^\s*([a-z]{2})\s*:/), chunkNoParens.match(/^\s*([a-z]{2})\s+(?=[A-Za-z])/), chunkNoParens.match(/\s([a-z]{2})\s*$/)];
             for (let i = 0; i < forms.length; i++) {
                 if (forms[i] && stateAbbrevs.has(forms[i][1].toUpperCase())) {
+                    // "de Vries", "de la Cruz": a small word that starts somebody's last name is not a state code
+                    if (i === 1 && nameParticles.has(forms[i][1])) {
+                        const pm = chunkNoParens.match(/^\s*((?:(?:de|la|del|della|van|von|der|den|di|da|le|du|dos|das|los|las|el)\s+)+[A-Za-z\u00C0-\u024F\u1E00-\u1EFF'-]{2,})/i);
+                        if (pm && findByLastName(pm[1].replace(/\s+/g, ' '), null, null).length) continue;
+                    }
                     stateHint = forms[i][1].toUpperCase();
                     lowerWord = forms[i][1];
                     hintFrom = (i > 0 && proseStateWord.test(forms[i][1])) ? 'word' : 'chunk';
@@ -4490,7 +4555,18 @@ function extractTargets(text, opts) {
             const tight = x => x && !sepRe.test(x === next ? next.gap : t.gap);
             const afterName = prev && tight(prev) && (prev.kind === 'title' || prev.kind === 'state' || prev.kind === 'initial' || ((prev.kind === 'name' || prev.promoted) && prev.cap));
             const alone = plainNames === 0 && promotable.length === 1 && promotable[0] === t && !toks.some(x => x !== t && (x.kind === 'skip' || x.kind === 'join') && !x.cap);
-            if (names.last.has(t.lw) && (afterName || alone)) { t.kind = 'name'; t.promoted = true; t.known = true; }
+            // "Min Leader", "Min Whip" on their own are a title, not Rep. Min
+            const beforeTitle = !!next && tight(next) && next.kind === 'title';
+            // "Wied and Min", "Min and Wied": joined to a name by "and". ("June and August", "Texas and New Mexico" and
+            // "Collins and May 5" are not.)
+            const nameTok = x => !!x && x.cap && (x.promoted || (x.kind === 'name' && x.known));
+            const capNext = !!next && next.cap && tight(next) && next.kind !== 'join';
+            const joined = !capNext && ((!!prev && prev.kind === 'join' && tight(prev) && nameTok(toks[i - 2]) && !sepRe.test(prev.gap))
+                || (!!next && next.kind === 'join' && tight(next) && nameTok(toks[i + 2]) && !sepRe.test(toks[i + 2].gap)));
+            // "Fischbach, Schatz, Min this week": the last of a list of names. (Only "Min": the other words of this
+            // kind, "May", "West", "Hope", open too many ordinary sentences.)
+            const listTail = t.lw === 'min' && afterNamedNow && !capNext && toks.findIndex(x => x.kind !== 'join' && x.kind !== 'drop') === i && !toks.some(x => x !== t && x.cap && x.kind !== 'join');
+            if (names.last.has(t.lw) && (((afterName || alone) && !beforeTitle) || joined || listTail)) { t.kind = 'name'; t.promoted = true; t.known = true; }
             else if (names.first.has(t.lw) && next && tight(next) && next.kind === 'name' && next.cap) { t.kind = 'name'; t.promoted = true; t.known = true; }
         });
         // Everyday words that are also names: in a sentence they are words.
@@ -4529,15 +4605,15 @@ function extractTargets(text, opts) {
         toks.forEach(t => {
             if (t.kind === 'name') {
                 if (cur && sepRe.test(t.gap)) cur = null;
-                if (!cur) { cur = {words: [], toks: [], titled: !!pendingTitle, initial: pendingInitial, suffix: null}; groups.push(cur); }
+                if (!cur) { cur = {words: [], toks: [], titled: !!pendingTitle, initial: pendingInitial ? pendingInitial.charAt(0) : null, initials: (pendingInitial && pendingInitial.length > 1) ? pendingInitial : null, suffix: null}; groups.push(cur); }
                 cur.words.push(t.w); cur.toks.push(t);
                 pendingTitle = null; pendingInitial = null;
                 return;
             }
-            if (t.kind === 'initial') { if (!cur) pendingInitial = t.w; return; }
+            if (t.kind === 'initial') { if (!cur) pendingInitial = (pendingInitial || '') + t.w; return; }   // "C. H. Miller": both
             if (t.kind === 'suffix') { if (cur && !cur.suffix) cur.suffix = t.lw; return; }
             if (t.kind === 'drop') return;
-            cur = null;
+            cur = null; pendingInitial = null;
             if (t.kind === 'title') pendingTitle = t.lw; else if (t.kind !== 'skip' && t.kind !== 'state') pendingTitle = null;
         });
         const hasNames = groups.length > 0;
@@ -4679,6 +4755,12 @@ function extractTargets(text, opts) {
                 });
                 if (hit.length) return hit;
             }
+            // "Rep. West (OK-3)" with no member of Congress among them: district 3 of that state's legislature
+            for (const dd of districts) {
+                if (dd.type !== 'cd' || !dd.st) continue;
+                const hit = results.filter(r => !isFed(r) && !r.ghost && r.state === dd.st && r.distNum !== undefined && String(r.distNum).toUpperCase() === dd.d);
+                if (hit.length) return hit;
+            }
             return null;
         }
 
@@ -4809,6 +4891,12 @@ function extractTargets(text, opts) {
                 return addOrDisambiguate(f.list, withSt(label, st), f.ask);
             };
             if (n < 2) {
+                if (g.initials) {
+                    // somebody known by their initials: "C.H. Miller", "J. D. Scholten" (on file as "C.H.", "J.D." or "JD")
+                    const compact = x => stripA(x).replace(/[\s.]/g, '');
+                    const r = byLast(words[0], st, null).filter(x => compact(x.first) === compact(g.initials));
+                    if (r.length) return settle(preferExactLast(r, words[0]), `${g.initials.split('').join('.')}. ${words[0]}`);
+                }
                 if (g.initial) { const r = byLast(words[0], st, g.initial); if (r.length) return settle(preferExactLast(r, words[0]), `${g.initial}. ${words[0]}`); }
                 return false;
             }
@@ -4837,6 +4925,7 @@ function extractTargets(text, opts) {
         // list with that last name is somebody else, so they are left out of the choice.
         function lastNames(g, st, opts) {
             const words = g.words, n = words.length;
+            const extra = (opts.extra && n >= 2) ? opts.extra : [];
             const one = (w, isLast) => {
                 let list, ask = false;
                 if (opts.fedOnly) list = fedOf(byLast(w, null, null));
@@ -4853,6 +4942,10 @@ function extractTargets(text, opts) {
                         list = [...list, ...others];
                     }
                 }
+                if (extra.length && isLast) {
+                    const more = extra.filter(x => !list.some(y => personKey(y) === personKey(x)));
+                    if (more.length) { ask = ask || list.length > 0; list = [...list, ...more]; }
+                }
                 list = preferExactLast(list, w);
                 if (g.suffix && isLast) {
                     // "Jones II", "Murphy Jr."
@@ -4860,20 +4953,24 @@ function extractTargets(text, opts) {
                     if (withSuffix.length) list = withSuffix;
                 }
                 if (n >= 2) list = list.filter(c => !alreadyFound.has(personKey(c)));
-                return addOrDisambiguate(list, withSt(w, (st && list.length && list.every(r => r.state === st)) ? st : null), ask);
+                return addOrDisambiguate(list, withSt((extra.length && isLast) ? words.join(' ') : w, (st && list.length && list.every(r => r.state === st)) ? st : null), ask);
             };
             if (n === 1) return one(words[0], true);
             const first = words[0], last = words[n - 1];
+            if (extra.length) return one(last, true);       // a first and a last name that somebody has: one person
+            // A small word of a longer last name ("de", "la", "van") is never looked up by itself: it used to find
+            // Rep. De La Cruz for "de Vries" and for "Rep. De Santis".
+            const lookup = (w, isLast) => (!isLast && nameParticles.has(stripA(w))) ? false : one(w, isLast);
             if (g.titled) {
                 // one title, one person: "Rep. French Hill" is Hill, even when French is somebody else's last name
                 if (one(last, true)) return true;
-                if (one(first, false)) return true;
+                if (lookup(first, false)) return true;
             } else {
-                if (one(first, false)) { one(last, true); return true; }
+                if (lookup(first, false)) { one(last, true); return true; }
                 if (one(last, true)) return true;
             }
             let any = false;
-            for (const w of words) if (one(w, w === last)) any = true;
+            for (const w of words) if (lookup(w, w === last)) any = true;
             return any;
         }
         const inherited = hintFrom === 'carried' || hintFrom === 'global' || hintFrom === 'word';
@@ -4882,6 +4979,10 @@ function extractTargets(text, opts) {
         // legislator, as long as nothing in the email names a member of Congress; if something does, the members of
         // Congress with that name are part of the choice.
         const carriedLevel = (weakCarry && hintFrom === 'carried') ? persistentLevel : null;
+        // "NJ Kim; Johnson", "MO Schmitt; Murphy": the state was written with a member of Congress, and nobody in
+        // Congress from that state has the next name. A state legislator there used to be added without a word; it
+        // may as well be a member of Congress from elsewhere, so the question is asked.
+        const labelFed = hintFrom === 'carried' && !weakCarry && persistentLevel === 'fed';
         const sentencePiece = toks.some(t => !t.cap && notAName(t) && !remarkWords.has(t.lw));
         let anyDone = false;
         const missed = [];
@@ -4902,9 +5003,15 @@ function extractTargets(text, opts) {
             if (!done && st && (inherited || hintFrom === 'heading')) done = fullName(g, null, true);
             if (!done) {
                 if (st && inherited) {
+                    // Somebody in another state whose first and last name are exactly these ("TJ Rose" after a
+                    // Kentucky line) is part of the choice: the last name alone used to settle on a member of
+                    // Congress with another first name (Rep. John Rose).
+                    const cf = x => stripA(x).replace(/[\s.]/g, '');
+                    const lastWord = g.words[g.words.length - 1];
+                    const exactElsewhere = g.words.length >= 2 ? byLast(lastWord, null, g.words[0]).filter(r => !r.ghost && cf(r.first) === cf(g.words[0]) && bareLast(r.last) === stripA(lastWord)) : [];
                     // In that state by title; else a member of Congress from anywhere ("TX-09 Green", then "Sen.
                     // Collins"); else anyone with that name in that state, as before.
-                    done = lastNames(g, st, {strict: true, wide: (weakCarry && (carriedLevel !== 'state' || emailNamesCongress())) || g.words.length >= 2, wideAlways: weakCarry && hintFrom === 'carried', wideIfFed: weakCarry && hintFrom === 'carried', anywhere: carriedLevel === 'fed'}) || lastNames(g, null, {fedOnly: true}) || lastNames(g, st, {});
+                    done = lastNames(g, st, {extra: exactElsewhere, strict: true, wide: (weakCarry && (carriedLevel !== 'state' || emailNamesCongress())) || g.words.length >= 2 || labelFed, wideAlways: weakCarry && hintFrom === 'carried', wideIfFed: weakCarry && hintFrom === 'carried', anywhere: carriedLevel === 'fed'}) || lastNames(g, null, {fedOnly: true}) || lastNames(g, st, {});
                     // nobody there and nobody in Congress: the state was only a guess, so look everywhere
                     if (!done && weakCarry) done = fullName(g, null, false) || lastNames(g, null, {});
                 } else {
@@ -4917,7 +5024,7 @@ function extractTargets(text, opts) {
                 if (byFirst.length) { const f = filterByChamber(byFirst); done = addOrDisambiguate(f.list, withSt(g.words[0], st), f.ask); }
             }
             if (!done) done = formerMissed(g, stOwn);
-            if (done) anyDone = true;
+            if (done) { anyDone = true; namedTick++; }
             else missed.push(g);
         }
         listItemNow = false; lineNow = -1;
@@ -4948,7 +5055,7 @@ function extractTargets(text, opts) {
     // Process target section chunks aggressively
     for (let ci = 0; ci < targetChunks.length; ci++) {
         if (targetChunkResetIndices.has(ci)) { persistentStateHint = null; persistentFromHeading = false; persistentWeak = false; persistentLevel = null; persistentNamed = false; persistentChamberHint = null; persistentChamberGeneric = null; }
-        processChunk(targetChunks[ci].text, true, {listHead: targetChunks[ci].listHead, inTargets: hasTargetSection && !targetChunks[ci].quiet, lineNo: targetChunks[ci].lineNo});
+        readPiece(targetChunks[ci].text, targetChunks[ci].lineNo, true, {listHead: targetChunks[ci].listHead, inTargets: hasTargetSection && !targetChunks[ci].quiet, lineNo: targetChunks[ci].lineNo});
     }
     // Process other lines conservatively
     for (let oi = 0; oi < otherLines.length; oi++) {
@@ -4983,7 +5090,7 @@ function extractTargets(text, opts) {
             cl = cl.substring(alsoNeedFromMatch[0].length);
             forceAggressive = true;
         }
-        piecesOf(cl).forEach(c => processChunk(c.text, forceAggressive, {listHead: c.listHead, lineNo: otherNos[oi]}));
+        piecesOf(cl).forEach(c => readPiece(c.text, otherNos[oi], forceAggressive, {listHead: c.listHead, lineNo: otherNos[oi]}));
     }
     // Below a sign-off in an email with no "Targets" heading: only what plainly names a target is read. That is a
     // piece with a title or a state code in it, or a line that is nothing but the name of a legislator who cannot
@@ -4993,7 +5100,7 @@ function extractTargets(text, opts) {
         afterSignoffLines.forEach((line, ai) => {
             const cl = line.replace(/^\s*\d+[\.\)]\s*/, '').replace(/^\s*[-*\u2022]\s+/, '');
             const clear = isNameOnly(cl) && isClearlyTarget(cl);
-            piecesOf(cl).forEach(c => processChunk(c.text, true, {ownSignalOnly: true, clearTarget: clear, lineNo: afterSignoffNos[ai]}));
+            piecesOf(cl).forEach(c => readPiece(c.text, afterSignoffNos[ai], true, {ownSignalOnly: true, clearTarget: clear, lineNo: afterSignoffNos[ai]}));
         });
     }
 
