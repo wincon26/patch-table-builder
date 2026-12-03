@@ -2644,7 +2644,83 @@ function parseEmail() {
     // Strategy: detect the "targets section" of the email and only do aggressive name matching there.
     // Outside the targets section, only match if there's a strong signal (title like "Sen." or state abbreviation + name).
     const stateAbbrevs = new Set(Object.keys(senators));
-    const lines = text.split(/\n/).map(s => s.trim()).filter(Boolean)
+    const rawLines = text.split(/\n/).map(s => s.trim()).filter(Boolean);
+
+    // The people writing the email are not targets. A greeting on line one ("John," / "Hi Riley,") and the name
+    // under a closing ("Thanks," / "Best regards," / "Thank you!", or "Thanks, John" on one line) used to be looked up
+    // like any other name, so "John" matched a legislator called John in the last state on the list.
+    // Such a line is set aside only when it is nothing but a name, is not unmistakably a legislator, and the line
+    // after it could not be another target, so a list pasted under a "Thanks!" or starting on line one is still
+    // read in full. A full-name line that repeats the signer's name ("John", then "John Carter") goes with it.
+    const nameLineRe = /^[A-Za-z\u00C0-\u024F\u1E00-\u1EFF][A-Za-z\u00C0-\u024F\u1E00-\u1EFF.'\u2019-]*(?:\s+[A-Za-z\u00C0-\u024F\u1E00-\u1EFF][A-Za-z\u00C0-\u024F\u1E00-\u1EFF.'\u2019-]*){0,2}$/;
+    const capNameRe = /^[A-Z\u00C0-\u00DE][A-Za-z\u00C0-\u024F\u1E00-\u1EFF.'\u2019-]*(?:\s+[A-Z\u00C0-\u00DE][A-Za-z\u00C0-\u024F\u1E00-\u1EFF.'\u2019-]*){0,2}$/;
+    const closingWords = '(?:many\\s+)?thanks(?:\\s+(?:so\\s+much|again|very\\s+much|a\\s+lot|in\\s+advance|all|everyone|team))?|thank\\s+you(?:\\s+(?:so\\s+much|very\\s+much|again|all|in\\s+advance))?|thx|(?:(?:best|warm|kind)\\s+)?regards|best\\s+wishes|sincerely|respectfully|warmly|all\\s+the\\s+best|talk\\s+soon|take\\s+care';
+    // A one-word closing ("Best", "Cheers", "Regards") does not count if a legislator has it as a last name
+    const closingLineRe = new RegExp('^(' + closingWords + '|best|cheers)[\\s,!.–—-]*$', 'i');
+    const isClosing = l => { const c = l.match(closingLineRe); return !!c && (/\s/.test(c[1]) || !isSurname(c[1])); };
+    const closingWithNameRe = new RegExp('^(' + closingWords + '|best|cheers)([\\s,!.–—-]+)(\\S.*?)[,!.]{0,3}$', 'i');
+    const titleWordRe = /\b(sen|senator|rep|representative|congressman|congresswoman|congressmember|speaker|leader|delegate|gov|governor)\b/i;
+    const wordsOf = l => l.split(/[\s,]+/).map(w => w.replace(/\.+$/, '')).filter(w => w.length > 1);
+    const hasStateCode = l => l.split(/[^A-Za-z]+/).some(w => stateAbbrevs.has(w));
+    const isNameOnly = l => nameLineRe.test(l) && !titleWordRe.test(l) && !hasStateCode(l);
+    const sharesWord = (a, b) => wordsOf(a).some(w => wordsOf(b).some(v => v.toLowerCase() === w.toLowerCase()));
+    const isSurname = w => findByLastName(w, null, null).length > 0;
+    // Unmistakably a legislator: a surname nobody has as a first name ("Collins"), or a first and last name on file ("Susan Collins")
+    const isClearlyTarget = l => {
+        const p = wordsOf(l);
+        if (p.length === 0) return false;
+        if (p.length === 1) return isSurname(p[0]) && findByFirstName(p[0], null).length === 0;
+        return findByLastName(p[p.length - 1], null, p[0]).length > 0 || isSurname(p.join('-')) || isSurname(p.join(' '));
+    };
+    // Could be one more target: a district code, a title, a state code, or a short line with a surname in it
+    // (in a line of more than three words only a capitalised word counts, so "please see the list" does not)
+    const couldBeTarget = l => {
+        if (/\b[A-Z]{2}[-\s]?\d{1,3}[A-Za-z]?\b/.test(l) || titleWordRe.test(l) || hasStateCode(l)) return true;
+        const w = wordsOf(l.replace(/\([^)]*\)/g, ' ').replace(/[^A-Za-z\u00C0-\u024F\u1E00-\u1EFF.'\u2019\s-]/g, ' '));
+        return w.length <= 6 && w.some(x => (w.length <= 3 || x[0] !== x[0].toLowerCase()) && isSurname(x));
+    };
+    const signerLines = new Set();
+
+    // Greeting on line one. "Hi Riley," is a greeting unless the name is a Hawaii legislator's (then "Hi" may be the
+    // state code, and upper-case "HI" always is). A bare "John," is one when John is somebody's first name and the
+    // next line is a sentence, not a target or the call settings, so "Scott," at the head of a list is left alone.
+    const greeting = rawLines.length > 1 && rawLines[0].match(/^(?:(hi|hello|hey|dear|good\s+(?:morning|afternoon|evening))\s+)?(\S.*?)\s*[,–—-]$/i);
+    if (greeting && !/\btargets?\b/i.test(rawLines[0])) {
+        const who = greeting[2];
+        if (greeting[1]) {
+            const names = who.split(/\s+(?:and|&)\s+/);
+            const mayBeHawaii = /^hi$/i.test(greeting[1]) && (greeting[1] === 'HI' || wordsOf(who).some(w => findByLastName(w, 'HI', null).length > 0));
+            if (names.every(n => capNameRe.test(n)) && !titleWordRe.test(who) && !mayBeHawaii) signerLines.add(0);
+        } else if (capNameRe.test(who) && !/\s/.test(who) && findByFirstName(who, null).length > 0) {
+            const second = rawLines[1];
+            if (/^[A-Za-z\u00C0-\u024F\u1E00-\u1EFF]/.test(second) && second.split(/\s+/).length >= 3 && !couldBeTarget(second)) signerLines.add(0);
+        }
+    }
+
+    // Closings. The name may sit on the closing line itself ("Thanks, John", "Thanks JJ!") or on the line below.
+    for (let i = 0; i < rawLines.length; i++) {
+        let onLine = null;
+        if (!isClosing(rawLines[i])) {
+            const cm = rawLines[i].match(closingWithNameRe);
+            if (!cm || !capNameRe.test(cm[3]) || titleWordRe.test(cm[3]) || hasStateCode(cm[3]) || isClearlyTarget(cm[3])) continue;
+            if (/^(best|cheers)$/i.test(cm[1]) && !/[,!.–—-]/.test(cm[2])) continue;
+            // "Best, John" is not a closing if John Best is a legislator (a "Last, First" target)
+            if (!/\s/.test(cm[1]) && findByLastName(cm[1], null, wordsOf(cm[3])[0] || cm[3]).length > 0) continue;
+            signerLines.add(i);
+            onLine = cm[3];
+        }
+        const next = i + 1;
+        if (next >= rawLines.length) continue;
+        const cand = rawLines[next], after = rawLines[next + 1];
+        if (!isNameOnly(cand) || isClearlyTarget(cand)) continue;
+        // the same person's full name under the closing line's own name, or a name with no possible target after it
+        const repeatsName = onLine !== null && sharesWord(onLine, cand);
+        if (repeatsName || !(after !== undefined && !sharesWord(cand, after) && couldBeTarget(after))) {
+            signerLines.add(next);
+            if (after !== undefined && isNameOnly(after) && sharesWord(cand, after) && !isClearlyTarget(after)) signerLines.add(next + 1);
+        }
+    }
+    const lines = rawLines.filter((l, i) => !signerLines.has(i))
         // Strip email header lines — these contain subject/metadata, not target names
         .filter(l => !/^(from:|to:|cc:|bcc:|date:|subject:|sent:|reply-to:|---------- forwarded)/i.test(l));
 
