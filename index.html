@@ -154,6 +154,17 @@
         .composer textarea { flex: 1; min-height: 44px; max-height: 220px; resize: none; font-size: 14px; background: #fff; }
         .composer .btn { height: 44px; padding: 0 18px; font-size: 14px; }
         .composer-hint { font-size: 12px; color: var(--text-secondary); padding: 0 var(--pad) 10px; margin-top: -4px; }
+        /* Speaking instead of typing: the button is there only where the page can listen */
+        .composer .mic-btn { padding: 0 12px; }
+        .mic-btn svg { flex: none; }
+        .mic-btn[aria-pressed="true"], .mic-btn[aria-pressed="true"]:hover { background: var(--danger-light); color: var(--danger); }
+        @media (prefers-reduced-motion: no-preference) {
+            .mic-btn[aria-pressed="true"] svg { animation: mic-pulse 1.2s infinite ease-in-out; }
+            @keyframes mic-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+        }
+        .composer textarea[readonly] { background: #f9fafb; }
+        .mic-hint { font-size: 12.5px; color: var(--text-secondary); padding: 0 var(--pad) 8px; margin-top: -4px; }
+        .mic-hint.problem { color: var(--warn-text); }
 
         /* ---- The table side */
         .settings-row { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid var(--border); }
@@ -206,6 +217,10 @@
             .app { height: 100vh; display: flex; flex-direction: column; padding-bottom: 16px; }
             .layout { flex: 1; min-height: 0; grid-template-columns: clamp(340px, 28%, 470px) minmax(0, 1fr); align-items: stretch; }
             .chat { height: 100%; --pad: 16px; }
+            /* (the conversation is the narrow column here: the Speak button is a microphone alone, with its word only while it listens) */
+            .composer .mic-btn { padding: 0; width: 44px; }
+            .composer .mic-btn[aria-pressed="true"] { width: auto; padding: 0 10px; }
+            .mic-btn[aria-pressed="false"] span { display: none; }
             .sheet { overflow-y: auto; padding-right: 4px; }
             .sheet .card { padding: 16px 14px; }
             /* (the table gets what is left; "Remove" is a cross here so that it fits without scrolling sideways) */
@@ -226,6 +241,10 @@
             .tray-list .item { grid-template-columns: minmax(0, 1fr) auto auto; }
             .tray-list .item span:not(.tel) { grid-column: 1 / -1; grid-row: 2; }
             .composer-hint { display: none; }
+            /* (the Speak button is a microphone alone here, with its word only while it listens) */
+            .composer .mic-btn { padding: 0; width: 44px; }
+            .composer .mic-btn[aria-pressed="true"] { width: auto; padding: 0 10px; }
+            .mic-btn[aria-pressed="false"] span { display: none; }
             /* (an iPhone zooms the page in when a box with smaller type than this is tapped) */
             .composer textarea, .settings-row input, .manual-grid input, .grid-3 select { font-size: 16px; }
             .chat-msg.user { max-width: 94%; }
@@ -260,8 +279,13 @@
             <div class="tray" id="pendingTray" hidden></div>
             <form class="composer" onsubmit="sendMessage(); return false;">
                 <textarea id="emailInput" rows="1" aria-label="Message" placeholder="Paste the email, or type here"></textarea>
+                <button class="btn mic-btn" type="button" id="micBtn" aria-pressed="false" title="Speak your message" onclick="toggleSpeaking()" hidden>
+                    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>
+                    <span>Speak</span>
+                </button>
                 <button class="btn btn-primary" type="submit">Send</button>
             </form>
+            <div class="mic-hint" id="micHint" role="status" hidden></div>
             <div class="composer-hint">Enter sends. Shift+Enter starts a new line.</div>
         </div>
 
@@ -2399,7 +2423,7 @@ function dataFreshnessLine() {
     return s;
 }
 function welcome() {
-    say(`<p>Paste the client's email here, or type who to call. I read the targets and the call settings, ask about anything that is not clear, and build the patch table.</p>` +
+    say(`<p>Paste the client's email here, ${speech.api && !speech.off ? 'type who to call, or press the microphone and say it' : 'or type who to call'}. I read the targets and the call settings, ask about anything that is not clear, and build the patch table.</p>` +
         `<p class="muted">You can also type a change, such as "remove Collins", "add AL Daniels" or "40 patches, 3 days", or ask "who is NY-14?". Type "help" for the rest.</p>` +
         `<p class="muted">${esc(dataFreshnessLine())}</p>`);
 }
@@ -2417,11 +2441,17 @@ function startOver(force) {
     renderPendingTargets();
     welcome();
     if (entries.length) say(`<p class="muted">The table keeps its ${entries.length} ${plural(entries.length, 'row')}.</p>` + btnRow(actBtn('Clear the table too', () => clearAll())));
-    const box = document.getElementById('emailInput');
-    if (box) { box.value = ''; sizeComposer(); }
+    clearComposer();
 }
 
 // ---- The message box
+// Empties the box. If the page is listening, it stops, and the words still on their way are dropped too.
+function clearComposer() {
+    const box = document.getElementById('emailInput');
+    const wipe = () => { if (box) { box.value = ''; sizeComposer(); } speech.base = ''; speech.partial = ''; speech.said = false; };
+    wipe();
+    if (speech.api && speech.api.active()) stopSpeaking().then(wipe);
+}
 function sizeComposer() {
     const box = document.getElementById('emailInput');
     if (!box) return;
@@ -2436,19 +2466,26 @@ function initComposer() {
     box.addEventListener('keydown', ev => {
         if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && !touch) { ev.preventDefault(); sendMessage(); }
     });
-    box.addEventListener('input', sizeComposer);
+    box.addEventListener('input', () => { sizeComposer(); if (!box.value.trim()) speech.said = false; });
     sizeComposer();
 }
 function sendMessage() {
+    // (sending while the page is listening waits for the last words first)
+    if (speech.api && speech.api.active()) { stopSpeaking().then(sendNow); return; }
+    sendNow();
+}
+function sendNow() {
     const box = document.getElementById('emailInput');
     const text = box.value.replace(/\s+$/, '');
     if (!text.trim()) return;
+    const spoken = speech.said;
     box.value = '';
+    speech.base = ''; speech.partial = ''; speech.said = false;
     sizeComposer();
     // (with a keyboard, the cursor goes back to the box; on a phone that would bring the keyboard up again)
     if (!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches)) box.focus();
     sayUser(text);
-    try { routeMessage(text); }
+    try { routeMessage(text, spoken); }
     catch (e) {
         lastError = String(e && e.stack || e);
         say('<p>Something went wrong while reading that, and nothing was changed. Try it again, or send it in smaller pieces.</p>');
@@ -2456,11 +2493,792 @@ function sendMessage() {
     }
 }
 
+// ============================================================
+// SPEAKING INSTEAD OF TYPING
+// ============================================================
+// The microphone button ("Speak") puts what is said into the message box. Nothing is sent until Send is pressed, so a name the
+// microphone got wrong can be put right first. On its own the page listens through the browser's speech recognition
+// (Chrome, Edge and Safari have it; where there is none, the button stays away). Shown inside a page that hands it a
+// microphone the way Claude's own pages are given one (window.claude.use('dictation')), that one is used instead:
+// a framed page is usually not allowed the browser's.
+const speech = {api: null, state: 'idle', base: '', partial: '', msg: '', mine: false, off: false, said: false};
+
+// The browser's speech recognition, with the same few calls Claude's microphone has: start, stop, active, and
+// onPartial (the phrase being said, replaced as it changes), onFinal (a phrase that is settled) and onState.
+function browserDictation() {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) return null;
+    // (on a phone or tablet it listens for one phrase at a time: listening on through the pauses repeats words in some mobile browsers)
+    const onePhrase = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    let rec = null, state = 'idle', problem = null, passed = 0, heard = false, unsettled = '';
+    const waiting = [], on = {partial: [], final: [], state: []};
+    const emit = (kind, v) => on[kind].forEach(f => { try { f(v); } catch (e) { if (window.console) console.error(e); } });
+    const setState = (s, reason) => { state = s; emit('state', reason ? {state: s, reason: reason} : {state: s}); };
+    return {
+        onPartial: f => { on.partial.push(f); },
+        onFinal: f => { on.final.push(f); },
+        onState: f => { on.state.push(f); },
+        active: () => state !== 'idle',
+        // (called straight from the click, so the browser lets the microphone start)
+        start: () => new Promise((resolve, reject) => {
+            if (rec) { resolve(); return; }
+            let started = false;
+            problem = null; passed = 0; heard = false; unsettled = '';
+            try {
+                rec = new SR();
+                rec.continuous = !onePhrase; rec.interimResults = true; rec.lang = 'en-US';
+            } catch (e) { rec = null; reject({code: 'unavailable'}); return; }
+            rec.onstart = () => { started = true; setState('listening'); resolve(); };
+            rec.onresult = e => {
+                let live = '';
+                for (let i = e.resultIndex; i < e.results.length; i++) {
+                    const r = e.results[i], words = (r[0] && r[0].transcript) || '';
+                    if (!r.isFinal) { live += words; continue; }
+                    if (i < passed) continue;                    // (a settled phrase is passed on once)
+                    passed = i + 1;
+                    if (words.trim()) { heard = true; emit('final', {text: ' ' + words.trim()}); }
+                }
+                unsettled = live.trim();
+                emit('partial', {text: unsettled});
+            };
+            rec.onerror = e => { problem = (e && e.error) || 'error'; };
+            rec.onend = () => {
+                rec = null;
+                // (words that were shown and never settled are kept: some browsers end without settling the last phrase)
+                if (unsettled) { const words = unsettled; unsettled = ''; heard = true; emit('final', {text: ' ' + words}); }
+                // (not-allowed: the microphone was refused. service-not-allowed: this browser, or the device's own
+                // dictation switch, does not let pages turn speech into text at all)
+                const reason = problem === 'not-allowed' ? 'not_granted'
+                    : problem === 'service-not-allowed' ? 'unavailable'
+                    : problem === 'audio-capture' ? 'no_microphone'
+                    : problem === 'network' ? 'upstream_error'
+                    : problem === 'no-speech' && !heard ? 'no_speech' : 'stopped';
+                setState('idle', reason);
+                waiting.splice(0).forEach(f => f());
+                if (!started) reject({code: reason === 'stopped' ? 'unavailable' : reason});
+            };
+            setState('starting');
+            try { rec.start(); } catch (e) { rec = null; setState('idle', 'unavailable'); reject({code: 'unavailable'}); }
+        }),
+        // (resolves once the last words are in)
+        stop: () => new Promise(resolve => {
+            if (!rec) { resolve(); return; }
+            waiting.push(resolve);
+            setState('finishing');
+            try { rec.stop(); } catch (e) { waiting.splice(0).forEach(f => f()); }
+        })
+    };
+}
+// What to say when listening stopped for a reason of its own
+function speechProblem(reason) {
+    if (reason === 'not_granted') return 'The microphone is turned off for this page. Allow it in your browser\'s site settings and press the microphone again, or use your keyboard\'s dictation.';
+    if (reason === 'no_microphone') return 'No microphone was found.';
+    if (reason === 'no_speech') return 'I did not hear anything. Press the microphone and try again.';
+    if (reason === 'upstream_error') return 'The microphone or the speech service had a problem. Try again.';
+    if (reason === 'rate_limited') return 'Too many at once. Try again in a moment.';
+    if (reason === 'time_limit') return 'Listening stops after an hour. Press the microphone to keep going.';
+    if (reason === 'unavailable') return 'Speaking is not available in this browser (its dictation may be switched off in the device\'s settings). Your keyboard\'s microphone key still works in the message box.';
+    return '';
+}
+function renderMic() {
+    const btn = document.getElementById('micBtn'), hint = document.getElementById('micHint'), box = document.getElementById('emailInput');
+    if (!btn || !box) return;
+    const on = speech.state !== 'idle';
+    btn.hidden = !(speech.api && !speech.off);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    btn.title = on ? 'Stop listening' : 'Speak your message';
+    btn.querySelector('span').textContent = speech.state === 'starting' ? 'Starting…' : speech.state === 'finishing' ? 'Finishing…' : on ? 'Stop' : 'Speak';
+    box.readOnly = on;              // (the words land in the box while it listens; they can be changed after)
+    box.placeholder = btn.hidden ? 'Paste the email, or type here' : 'Paste, type or speak';
+    const text = speech.msg || (speech.state === 'listening' ? 'Listening. Say who to call, then press Stop. Nothing is sent until you press Send.' : '');
+    if (hint) { hint.textContent = text; hint.className = 'mic-hint' + (speech.msg ? ' problem' : ''); hint.hidden = !text; }
+}
+function showSpoken() {
+    const box = document.getElementById('emailInput');
+    if (!box) return;
+    const gap = speech.base && speech.partial && !/\s$/.test(speech.base) ? ' ' : '';
+    box.value = speech.base + gap + speech.partial;
+    sizeComposer();
+    box.scrollTop = box.scrollHeight;
+}
+function setUpSpeaking(api) {
+    if (!api) { renderMic(); return; }
+    speech.api = api;
+    // (a microphone that is shared with the page around this one also hears what is said for that page: only what
+    // this page asked for is taken)
+    api.onPartial(e => { if (!speech.mine) return; speech.partial = (e && e.text) || ''; showSpoken(); });
+    api.onFinal(e => {
+        if (!speech.mine) return;
+        let words = (e && e.text) || '';
+        if (!speech.base.trim()) words = words.replace(/^\s+/, '');
+        else if (words && !/^\s/.test(words) && !/\s$/.test(speech.base)) words = ' ' + words;
+        speech.base += words; speech.partial = '';
+        if (words.trim()) speech.said = true;
+        showSpoken();
+    });
+    api.onState(e => {
+        if (!speech.mine) return;
+        speech.state = (e && e.state) || 'idle';
+        if (speech.state === 'idle') {
+            speech.mine = false;
+            if (speech.partial) { speech.partial = ''; showSpoken(); }
+            const reason = e && e.reason;
+            if (reason === 'unavailable') speech.off = true;
+            speech.msg = speechProblem(reason);
+        } else speech.msg = '';
+        renderMic();
+    });
+    renderMic();
+}
+function toggleSpeaking() {
+    const api = speech.api, box = document.getElementById('emailInput');
+    if (!api || speech.off || !box) return;
+    if (api.active()) { Promise.resolve(api.stop()).catch(() => {}); return; }
+    speech.base = box.value; speech.partial = ''; speech.msg = ''; speech.mine = true;
+    // (start() has to run inside the click itself, before anything is waited for)
+    let begun;
+    try { begun = api.start(); } catch (e) { begun = Promise.reject(e); }
+    Promise.resolve(begun).catch(e => {
+        const code = (e && e.code) || 'unavailable';
+        speech.mine = false; speech.state = 'idle';
+        if (code === 'unavailable') speech.off = true;
+        speech.msg = speechProblem(code);
+        renderMic();
+    });
+}
+// Listening ends without a word about it: for "Start over", and before a message is sent
+function stopSpeaking() {
+    return speech.api && speech.api.active() ? Promise.resolve(speech.api.stop()).catch(() => {}) : Promise.resolve();
+}
+function initSpeaking() {
+    if (!document.getElementById('micBtn')) return;
+    if (window.claude && typeof window.claude.use === 'function') {
+        let asked = null;
+        try { asked = window.claude.use('dictation'); } catch (e) { asked = null; }
+        Promise.resolve(asked).then(d => setUpSpeaking(d && typeof d.start === 'function' ? d : null), () => setUpSpeaking(null));
+        return;
+    }
+    setUpSpeaking(window.parent === window ? browserDictation() : null);
+}
+
+// ============================================================
+// WORDING AS IT IS SPOKEN
+// ============================================================
+// A request that is said aloud, or typed the way it would be said, is not written like an email: "senator king of
+// maine", "California eleven", "Texas state senate district thirty one", three names in a row with no comma between
+// them, "skip tillis" with no capital letter. Before such a line is read it is put the way the reader already
+// understands it: "Senator King of maine", "CA-11", "TX SD-31", "Susan Collins, Angus King", "skip Tillis".
+// Nothing here decides who anybody is: that stays with the reader. A district is rewritten only when that district
+// is on file. A row of names is cut only where the reader then gives more of the people named and loses nobody, and
+// the line is read both ways to make sure. A line this cannot improve is left exactly as it was. And when a name
+// on a plain request was still passed over (a misspelling, a word the microphone got wrong), the answer says so.
+const spokenWords = (() => {
+    const unit = 'one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen';
+    const ten = 'twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety';
+    const ordUnit = 'first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth';
+    const ordTen = 'twentieth|thirtieth|fortieth|fiftieth|sixtieth|seventieth|eightieth|ninetieth';
+    const units = unit.split('|'), tens = ten.split('|'), ordUnits = ordUnit.split('|'), ordTens = ordTen.split('|');
+    // a number the way it is said or written: "31st", "thirty-first", "second" (its place), "31", "thirty one" (a count)
+    const ordinal = `(?:\\d{1,3}(?:st|nd|rd|th)|(?:${ten})[ -](?:${ordUnit})|${ordTen}|${ordUnit})`;
+    const cardinal = `(?:\\d{1,3}|(?:${ten})(?:[ -](?:${unit}))?|${unit})`;
+    const value = s => {
+        const w = String(s).toLowerCase().trim(), d = w.match(/^(\d{1,3})(?:st|nd|rd|th)?$/);
+        if (d) return parseInt(d[1]);
+        let n = 0;
+        for (const p of w.split(/[ -]+/)) {
+            if (tens.indexOf(p) !== -1) n += (tens.indexOf(p) + 2) * 10;
+            else if (ordTens.indexOf(p) !== -1) n += (ordTens.indexOf(p) + 2) * 10;
+            else if (units.indexOf(p) !== -1) n += units.indexOf(p) + 1;
+            else if (ordUnits.indexOf(p) !== -1) n += ordUnits.indexOf(p) + 1;
+            else return null;
+        }
+        return n || null;
+    };
+    // the states by name, the longer names first ("West Virginia" before "Virginia")
+    const names = Object.keys(US_STATE_NAMES).map(ab => [US_STATE_NAMES[ab], ab]).sort((a, b) => b[0].length - a[0].length);
+    const state = '(?:' + names.map(x => x[0].replace(/ /g, '[ ]+')).join('|') + ')';
+    const abbrOf = {};
+    names.forEach(x => { abbrOf[x[0].toLowerCase()] = x[1]; });
+    const abbr = s => abbrOf[String(s).toLowerCase().replace(/\s+/g, ' ').trim()] || null;
+    // how a person's office is said, and how the reader likes it written
+    const titles = {senator: 'Senator', sen: 'Sen.', representative: 'Representative', rep: 'Rep.', congressman: 'Congressman', congresswoman: 'Congresswoman',
+        congressmember: 'Congressmember', assemblymember: 'Assemblymember', assemblyman: 'Assemblyman', assemblywoman: 'Assemblywoman', delegate: 'Delegate',
+        senators: 'Senators', sens: 'Sens.', representatives: 'Representatives', reps: 'Reps.', congressmen: 'Congressmen', congresswomen: 'Congresswomen'};
+    // words that are never part of a name here, capital letter or not ("Add Senator Collins", "Call Rep. Golden")
+    const notNames = new Set(('add include remove drop delete take cut lose without minus except replace swap use keep skip plus including both either who whos whose look find search show tell give send ' +
+        'export download save undo clear start help called named district districts senate house assembly state states congress congressional federal delegation members member republicans democrats republican democrat ' +
+        'forget ignore exclude omit scratch strike cancel leave change switch move set make try check confirm correct fix edit ' +
+        'whole entire every each everyone everybody office offices us usa calls call patch patches target targets day days per number former leader speaker majority minority whip chair chairman chairwoman president governor county city committee caucus capitol at-large large jr sr dr mr mrs ms hon').split(' '));
+    // words that may stand around a list of names without making it a sentence ("please add", "calls to", "30 patches a day for two days")
+    const listWords = new Set(('and or plus also then please add include including call calls calling patch patches patching target targets to for the our my are with from of in need want i we would like lets let\'s do both all these those here list names ' +
+        'per a an day days office offices each total at can could you me us it them put on onto into table now too ok okay hey just ' +
+        'alright yes yeah yep right um uh oh actually so well but not except skip without minus excluding get reach contact go have let begin phone ' + unit.replace(/\|/g, ' ') + ' ' + ten.replace(/\|/g, ' ')).split(' '));
+    // a title said for several people, as it is written for one of them
+    const one = {Senators: 'Senator', 'Sens.': 'Sen.', Representatives: 'Representative', 'Reps.': 'Rep.', Congressmen: 'Congressman', Congresswomen: 'Congresswoman'};
+    const single = title => String(title).replace(/\S+$/, w => one[w] || w);
+    // words around a request that are no part of it, capital letter or not ("Thanks", "Monday"): a line with one of them
+    // is not looked through for names that were passed over
+    const chatter = new Set(('thanks thank hello hi dear sure great perfect good sorry cheers regards sincerely best today tomorrow tonight yesterday morning afternoon evening week month year ' +
+        'monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december ' +
+        'urgent asap fyi note update reminder question quick quickly again instead first next last later soon').split(' '));
+    return {ordinal, cardinal, value, state, abbr, titles, notNames, listWords, single, chatter};
+})();
+
+// "30 patches", "2 days", "11:30", "1,200": a number that counts something, or is part of a time or a larger number, is not a district
+function spokenQuantityAfter(rest) {
+    return /^\s*(?:patch|patches|call|calls|day|days|per\b|a\s+day|each\b|office|offices|target|targets|member|members|people|percent|%|dollars?\b|hours?\b|weeks?\b|minutes?\b|k\b|thousand|hundred|million|am\b|pm\b|a\.m|p\.m|o'clock)/i.test(rest) ||
+        /^[:\/.]\d/.test(rest) || /^,\d{3}/.test(rest) || /^\s*-\s*\d/.test(rest);
+}
+// is there such a district on file? kind: 'cd' (Congress), 'sd' (a state senate), 'hd' (a state house)
+function spokenDistrictOnFile(kind, st, n) {
+    const list = kind === 'cd' ? house[st] : stateLeg[st + (kind === 'sd' ? '-SS' : '-SH')];
+    return !!list && list.some(m => /^\d+$/.test(String(m.d)) && parseInt(m.d) === n);
+}
+
+// The districts: "California 11", "Maine's second district", "Texas state senate district 31"
+function spokenDistricts(text) {
+    const W = spokenWords, S = '(' + W.state + ')', num = '(' + W.ordinal + '|' + W.cardinal + ')';
+    const front = '(^|[^A-Za-z0-9-])', poss = "('s|\u2019s)?", end = '(?![A-Za-z0-9])';
+    let t = text;
+    // each rule: what to look for, and what to write in its place (null: leave it)
+    const rule = (re, write) => {
+        t = t.replace(re, function () {
+            const a = arguments, whole = a[0], at = a[a.length - 2], all = a[a.length - 1];
+            const out = write(a, all.slice(at + whole.length));
+            return out === null ? whole : out;
+        });
+    };
+    const code = (kind, stateName, said, rest) => {
+        const st = W.abbr(stateName), n = W.value(said);
+        if (!st || !n || spokenQuantityAfter(rest) || !spokenDistrictOnFile(kind, st, n)) return null;
+        return kind === 'cd' ? st + '-' + n : st + (kind === 'sd' ? ' SD-' : ' HD-') + n;
+    };
+    // "Texas state senate district 31", "Ohio Senate 13"
+    rule(new RegExp(front + S + poss + '[ ]+(?:state[ ]+)?senate[ ]+(?:district[ ]+)?(?:number[ ]+)?' + num + end, 'gi'), (a, rest) => {
+        const c = code('sd', a[2], a[4], rest);
+        return c ? a[1] + c : null;
+    });
+    // "Michigan State House 74", "Pennsylvania house district 12", "California Assembly district 30". ("Ohio House 13"
+    // on its own could be the state's or Congress's, so it is left for the reader to ask about.)
+    rule(new RegExp(front + S + poss + '[ ]+(state[ ]+)?(house(?:[ ]+of[ ]+(?:representatives|delegates))?|assembly)[ ]+(district[ ]+)?(?:number[ ]+)?' + num + end, 'gi'), (a, rest) => {
+        if (!a[4] && !a[6] && !/assembly|delegates/i.test(a[5])) return null;
+        const c = code('hd', a[2], a[7], rest);
+        return c ? a[1] + c : null;
+    });
+    // "Nebraska legislative district 12": where one chamber alone has such a district (elsewhere the reader asks which)
+    rule(new RegExp(front + S + poss + '[ ]+legislative[ ]+district[ ]+(?:number[ ]+)?' + num + end, 'gi'), (a, rest) => {
+        const st = W.abbr(a[2]), n = W.value(a[4]);
+        if (!st || !n) return null;
+        const sd = spokenDistrictOnFile('sd', st, n), hd = spokenDistrictOnFile('hd', st, n);
+        if (sd === hd) return null;
+        const c = code(sd ? 'sd' : 'hd', a[2], a[4], rest);
+        return c ? a[1] + c : null;
+    });
+    // "New York congressional district 14"
+    rule(new RegExp(front + S + poss + '[ ]+congressional[ ]+district[ ]+(?:number[ ]+)?' + num + end, 'gi'), (a, rest) => {
+        const c = code('cd', a[2], a[4], rest);
+        return c ? a[1] + c : null;
+    });
+    // "Maine's second district", "New York's 14th congressional district", "California's 11th", "Ohio 13th"
+    rule(new RegExp(front + S + poss + '[ ]+(' + W.ordinal + ')([ ]+(?:congressional[ ]+)?district)?' + end, 'gi'), (a, rest) => {
+        if (!/^\d/.test(a[4]) && !a[3] && !a[5]) return null;        // "Maine first, then Ohio" is not a district
+        const c = code('cd', a[2], a[4], rest);
+        return c ? a[1] + c : null;
+    });
+    // "New York 14 congressional district", then plain "California 11" and "Ohio nine"
+    rule(new RegExp(front + S + '[ ]+(' + W.cardinal + ')([ ]+congressional[ ]+district)?' + end, 'gi'), (a, rest) => {
+        // (a number said as a word counts only where the phrase ends: "Maine one more time" stays as it is)
+        if (!/^\d/.test(a[3]) && !a[4] && !/^\s*(?:$|[,;.!?)]|and\b|or\b|&)/i.test(rest)) return null;
+        const c = code('cd', a[2], a[3], rest);
+        return c ? a[1] + c : null;
+    });
+    return t;
+}
+
+// The words of a line, each with what stands between it and the next: a state's whole name is one word
+function spokenTokens(text) {
+    const W = spokenWords, out = [];
+    const stateRe = new RegExp('(^|[^A-Za-z0-9-])(' + W.state + ')(?![A-Za-z0-9-])', 'gi'), starts = {};
+    let m;
+    while ((m = stateRe.exec(text))) starts[m.index + m[1].length] = m.index + m[1].length + m[2].length;
+    const isSep = ch => /[\s,;:()]/.test(ch);
+    let i = 0;
+    while (i < text.length) {
+        let j = i, kind = 'word';
+        if (starts[i]) { j = starts[i]; kind = 'state'; }
+        else if (isSep(text[i])) { kind = 'sep'; while (j < text.length && isSep(text[j])) j++; }
+        else { j++; while (j < text.length && !isSep(text[j]) && !starts[j]) j++; }
+        out.push({text: text.slice(i, j), kind: kind});
+        i = j;
+    }
+    return out;
+}
+
+// Titles, and names that run together. "senator king" becomes "Senator King", "North Carolina senator Tillis"
+// becomes "Senator Tillis of North Carolina", a title that follows a name gets a comma in front of it, and so does each new
+// person in a row of names said without a pause.
+// (plain: only what is certain. Titles, a hyphen, a state moved behind its name; no word is given a capital letter
+// because it could be a name, and no row is cut.)
+function spokenNames(text, given, plain) {
+    const W = spokenWords, idx = nameWordIndex();
+    // (the whole line, with what it says about who not to call)
+    const readLine = line => { try { return extractTargets(line, {typed: true}); } catch (e) { return null; } };
+    const who = p => [p.state, p.target, p.first, p.last].join('|');
+    const toks = spokenTokens(text);
+    const opening = toks.find(tok => tok.kind !== 'sep');
+    const bare = s => idx.strip(s).replace(/[.]/g, '').replace(/\u2019/g, "'");
+    const titleOf = tok => tok && tok.kind === 'word' ? W.titles[tok.text.toLowerCase().replace(/\.$/, '')] || null : null;
+    const capital = s => /^[A-Z\u00C0-\u00DE]/.test(s);
+    const low = s => s.toLowerCase().replace(/[.!?]+$/, '');
+    // (a state's two letters, in capitals or with none: "LA", "la". With one capital they can be part of a name: Al Green, De La Cruz)
+    const stateCode = s => /^[A-Za-z]{2}$/.test(s) && !!US_STATE_NAMES[s.toUpperCase()] && (s === s.toUpperCase() || s === s.toLowerCase() || !known(s));
+    const stop = s => SENTENCE_WORDS.has(s.toLowerCase()) || W.notNames.has(low(s)) || W.listWords.has(low(s)) || /^[A-Z]{2}$/.test(s) || stateCode(s) || (/^[A-Z]{3,5}$/.test(s) && !known(s));
+    const upper = tok => { tok.text = tok.text.charAt(0).toUpperCase() + tok.text.slice(1); };
+    const known = s => { const b = bare(s); return b.length > 1 && (idx.last.has(b) || idx.first.has(b) || b.split('-').some(p => p.length > 1 && idx.last.has(p))); };
+    const lettersOnly = s => /^[A-Za-z\u00C0-\u024F][A-Za-z\u00C0-\u024F.'\u2019-]*$/.test(s);
+    const plainGap = tok => !!tok && tok.kind === 'sep' && /^[ \t]+$/.test(tok.text);
+    // 0. a last name that is written with a hyphen and said without one: "Ocasio Cortez" is "Ocasio-Cortez"
+    for (let i = 0; i + 2 < toks.length; i++) {
+        const a = toks[i], b = toks[i + 2];
+        if (a.kind !== 'word' || b.kind !== 'word' || !plainGap(toks[i + 1]) || !lettersOnly(a.text) || !lettersOnly(b.text)) continue;
+        if (idx.last.has(bare(a.text) + '-' + bare(b.text)) && !idx.last.has(bare(a.text) + ' ' + bare(b.text))) { a.text = a.text + '-' + b.text; toks.splice(i + 1, 2); }
+    }
+    // (a line that is nothing but names, titles and "and": there an everyday word such as "king" or "young" is a name too)
+    // (the first word of a line has its capital letter for being first: "Forget Tillis", "Thanks Maria". It is a name
+    // only when it is one on file.)
+    const proper = tok => capital(tok.text) && (tok !== opening || known(tok.text));
+    const onlyNames = toks.every(tok => tok.kind !== 'word' || /^(?:and|or|&)$/i.test(tok.text) || !!titleOf(tok) || /^state$/i.test(tok.text) ||
+        (lettersOnly(tok.text) && !stop(tok.text) && (known(tok.text) || proper(tok))));
+    // (a line that is a list: names, and around them only words such as "please add", "and", "calls to", "30 patches a day")
+    const listLine = toks.every(tok => tok.kind !== 'word' || !!titleOf(tok) || /^state$/i.test(tok.text) || /^\d/.test(tok.text) || /^[A-Z]{2}(?:-|$)/.test(tok.text) ||
+        W.listWords.has(low(tok.text)) || (lettersOnly(tok.text) && !stop(tok.text) && (capital(tok.text) || known(tok.text))));
+    // An everyday word that is also a name ("king", "young", "hill") and has no capital letter, as a microphone often
+    // writes it: on a line that is nothing but names it is a name. On a line that is a list it is one when it stands
+    // next to a name: "add collins king and young", but not the "new" of "add new targets".
+    const everyday = tok => !capital(tok.text) && everydayNameWords.has(tok.text.toLowerCase());
+    const beside = (i, dir) => {
+        let j = i + dir;
+        if (!toks[j] || toks[j].kind !== 'sep' || !/^[ \t,;]+$/.test(toks[j].text)) return null;
+        j += dir;
+        if (toks[j] && toks[j].kind === 'word' && /^(?:and|or|&)$/i.test(toks[j].text)) { j += dir; if (!toks[j] || toks[j].kind !== 'sep' || !/^[ \t]+$/.test(toks[j].text)) return null; j += dir; }
+        return toks[j] || null;
+    };
+    const solid = tok => !!tok && tok.kind === 'word' && lettersOnly(tok.text) && !titleOf(tok) && !stop(tok.text) && (tok.anchored || proper(tok) || (known(tok.text) && !everyday(tok)));
+    if (listLine && !onlyNames && !plain) for (let pass = 0; pass < 3; pass++) toks.forEach((tok, i) => {
+        if (tok.kind !== 'word' || tok.anchored || !lettersOnly(tok.text) || stop(tok.text) || !everyday(tok) || !idx.last.has(bare(tok.text))) return;
+        if (solid(beside(i, -1)) || solid(beside(i, 1))) tok.anchored = true;
+    });
+    toks.forEach(tok => { if (tok.anchored) upper(tok); });
+    if (onlyNames && !plain && toks.filter(tok => tok.kind === 'word' && lettersOnly(tok.text) && !titleOf(tok) && !/^(?:and|or|state)$/i.test(tok.text)).length >= 2) {
+        toks.forEach(tok => { if (tok.kind === 'word' && lettersOnly(tok.text) && !titleOf(tok) && !/^(?:and|or|state)$/i.test(tok.text) && !capital(tok.text) && known(tok.text)) upper(tok); });
+    }
+    // a word that can be (part of) somebody's name where it stands
+    const nameLike = tok => !!tok && tok.kind === 'word' && (tok.named || (lettersOnly(tok.text) && !titleOf(tok) && !/^(?:and|or)$/i.test(tok.text) && (onlyNames ? known(tok.text) || proper(tok) :
+        !stop(tok.text) && (proper(tok) || (known(tok.text) && !everydayNameWords.has(tok.text.toLowerCase()))))));
+
+    // 1. titles: "senator king" is "Senator King"
+    for (let i = 0; i < toks.length; i++) {
+        const title = titleOf(toks[i]);
+        if (!title || !plainGap(toks[i + 1])) continue;
+        const next = toks[i + 2];
+        if (!next || next.kind !== 'word' || !lettersOnly(next.text) || titleOf(next) || stop(next.text) || !(capital(next.text) || known(next.text))) continue;
+        toks[i].text = title;
+        toks[i].title = true;
+        if (i >= 2 && plainGap(toks[i - 1]) && toks[i - 2].kind === 'word' && /^state$/i.test(toks[i - 2].text)) { toks[i - 2].text = 'State'; toks[i - 2].title = true; toks[i].second = true; }
+        next.named = true;
+        if (!capital(next.text)) upper(next);
+    }
+    // 2. names in a row with nothing between them: "Susan Collins Angus King Chellie Pingree", "Senator Collins King"
+    for (let i = 0; i < toks.length && !plain; i++) {
+        if (!nameLike(toks[i])) continue;
+        const run = [i];
+        while (plainGap(toks[run[run.length - 1] + 1]) && nameLike(toks[run[run.length - 1] + 2])) run.push(run[run.length - 1] + 2);
+        const end = run[run.length - 1];
+        const lead = i >= 2 && plainGap(toks[i - 1]) && toks[i - 2].title ? toks[i - 2] : null;
+        // (a state or a district right behind the row belongs to the reader: "Smith Jones Ohio")
+        // ("Collins King 30 patches a day": that number counts patches, it is no district)
+        const tail = plainGap(toks[end + 1]) ? toks[end + 2] : null;
+        const marks = tok => !!tok && (tok.kind === 'state' || stateCode(tok.text) || /^[A-Z]{2}(?:$|-)/.test(tok.text) || /^(?:HD|SD|CD|SH|SS|AD|LD|district)(?:$|-)/i.test(tok.text));
+        const hinted = marks(tail) || (!!tail && /^\d/.test(tail.text) && !spokenQuantityAfter(toks.slice(end + 3).map(x => x.text).join(''))) ||
+            // (and a state or a district right in front of it: "MA Third Essex", "HD-26 St. Clair")
+            (!lead && i >= 2 && plainGap(toks[i - 1]) && (marks(toks[i - 2]) || /\d/.test(toks[i - 2].text)));
+        if (run.length >= 2 && run.length <= 20 && !hinted && (lead || listLine)) {
+            // in a row of names the words are names: "senator susan collins", "add susan collins angus king"
+            run.forEach(k => { if (!capital(toks[k].text) && known(toks[k].text)) upper(toks[k]); });
+            // (a title in front of the row is said once and meant for each of them: it is written out for each)
+            const title = lead ? (lead.second ? 'State ' : '') + lead.text : '';
+            const cut = spokenSplit(run.map(k => toks[k].text), title);
+            if (cut) {
+                // The whole line is read with the cut and without it. The cut stays only if the line then gives what
+                // the row was worked out to give, and nothing else on the line is read differently.
+                const whole = () => toks.map(x => x.text).join('');
+                const before = readLine(whole()), was = cut.cuts.map(c => toks[run[c] - 1].text);
+                cut.cuts.forEach(c => { toks[run[c] - 1].text = ', ' + (title ? W.single(title) + ' ' : ''); });
+                const after = readLine(whole());
+                const set = list => new Set(list.map(who));
+                const gives = r => JSON.stringify([r.found.map(who).sort(), r.ambiguous.map(q => q.sig).sort(), r.notes.slice().sort()]);
+                let ok = !!before && !!after && gives(before) !== gives(after) && !(after.excluded || []).length;
+                if (ok) {
+                    const found0 = set(before.found), found1 = set(after.found), row = set(cut.people), rowWas = set(cut.was.people), kept = set(cut.found);
+                    const rowFound = set(cut.was.found.filter(p => !kept.has(who(p))));          // (traded for a longer name, on purpose)
+                    const same = (q, r) => r.ambiguous.some(x => x.sig === q.sig);
+                    // (somebody new has to stand for a word of the row that stood for nobody before: "SD-Third Middlesex
+                    // Barrett" is one senator, and cutting it must not bring in another Barrett)
+                    const offered = before.found.concat.apply(before.found, before.ambiguous.map(q => q.candidates)), was0 = set(offered);
+                    const fresh = run.map(k => toks[k].text).filter(w => !offered.some(p => spokenHolds(p, w)));
+                    const called = p => was0.has(who(p)) || fresh.some(w => spokenHolds(p, w));
+                    ok = before.found.every(p => found1.has(who(p)) || rowFound.has(who(p))) &&
+                        after.found.every(p => found0.has(who(p)) || (row.has(who(p)) && called(p))) &&
+                        after.ambiguous.every(q => same(q, before) || (q.candidates.every(p => row.has(who(p))) && q.candidates.some(called))) &&
+                        before.ambiguous.every(q => same(q, after) || q.candidates.some(p => found1.has(who(p))) || q.candidates.every(p => rowWas.has(who(p))));
+                }
+                if (!ok) cut.cuts.forEach((c, x) => { toks[run[c] - 1].text = was[x]; });
+                else if (given) cut.was.found.forEach(p => { if (!cut.found.some(q => who(q) === who(p))) given.replaced.push(who(p)); });
+            }
+        }
+        i = end;
+    }
+    // 3. "North Carolina senator Tillis": the state goes behind the name, the way an email writes it
+    for (let i = 0; i < toks.length; i++) {
+        if (toks[i].kind !== 'state' || !plainGap(toks[i + 1])) continue;
+        let t0 = i + 2;
+        if (toks[t0] && toks[t0].title && toks[t0].text === 'State' && plainGap(toks[t0 + 1])) t0 += 2;
+        if (!toks[t0] || !toks[t0].title || /s\.?$/.test(toks[t0].text)) continue;            // ("Maine Senators Collins and King" is read as it is)
+        const before = i >= 2 && plainGap(toks[i - 1]) ? toks[i - 2] : null;
+        if (before && before.kind === 'word' && /^(?:of|from|in|for)$/i.test(before.text)) continue;     // "Senator King of Maine Senator Collins": Maine is King's
+        let last = -1;
+        for (let k = t0 + 2; k < toks.length && nameLike(toks[k]); k += 2) { last = k; if (!plainGap(toks[k + 1])) break; }
+        const st = W.abbr(toks[i].text);
+        if (last === -1 || !st) continue;
+        toks[last].text += ' of ' + toks[i].text;
+        toks[last].closed = true;
+        toks[i].text = ''; toks[i + 1].text = '';
+    }
+    // 4. a comma before a title that follows somebody: "Senator Collins Senator King", "Sen. King of Maine Rep. Golden"
+    for (let i = 2; i < toks.length; i++) {
+        if (!toks[i].title || toks[i].second || !plainGap(toks[i - 1])) continue;
+        const prev = toks[i - 2];
+        const afterName = prev.kind === 'word' && !prev.title && (prev.named || prev.closed || (capital(prev.text) && lettersOnly(prev.text) && !stop(prev.text) && known(prev.text)));
+        const afterState = prev.kind === 'state' && i >= 6 && plainGap(toks[i - 3]) && toks[i - 4].kind === 'word' && /^(?:of|from|in)$/i.test(toks[i - 4].text);
+        if (afterName || afterState) { toks[i - 1].text = ', '; continue; }
+        // After a district the title can be a second target ("California 11 Senator Padilla") or the district's own
+        // member ("OK-1 Rep. Hern"): the comma is written only when it adds somebody and asks nothing new.
+        if (plain || prev.kind !== 'word' || !(/^[A-Z]{2}-\d+$/.test(prev.text) || /^(?:SD|HD)-\d+$/.test(prev.text))) continue;
+        const whole = () => toks.map(x => x.text).join(''), gap = toks[i - 1].text;
+        const before = readLine(whole());
+        toks[i - 1].text = ', ';
+        const after = readLine(whole()), has = new Set(after ? after.found.map(who) : []);
+        if (!before || !after || !before.found.every(p => has.has(who(p))) || after.found.length <= before.found.length || after.ambiguous.length > before.ambiguous.length) toks[i - 1].text = gap;
+    }
+    return toks.map(x => x.text).join('');
+}
+
+// Is this word part of this person's name, or of the name of their district? (As written: no short forms.)
+function spokenHolds(p, word) {
+    const idx = nameWordIndex(), flat = t => idx.strip(t || '').replace(/[.,]/g, '').replace(/\u2019/g, "'");
+    const b = flat(word);
+    if (b.length < 2) return false;
+    const last = flat(p.last).split(/[\s-]+/), first = flat(p.first).split(/[\s-]+/);
+    if (last.indexOf(b) !== -1 || first.indexOf(b) !== -1 || (b.indexOf('-') !== -1 && b.split('-').every(x => last.indexOf(x) !== -1))) return true;
+    const m = String(p.level || '').match(/ D-(.+)$/);
+    const seat = m && !/^\d+[A-Za-z]?$/.test(m[1]) ? ' ' + idx.strip(m[1]).replace(/[^a-z0-9]+/g, ' ') + ' ' : '';
+    return !!seat && b.split('-').every(x => seat.indexOf(' ' + x + ' ') !== -1);
+}
+
+// Where a row of name words is best cut into people: the positions of the words that start a new person.
+// The reader's own reading of the row stands unless cutting it is plainly better, and that is worked out the same way
+// for every stretch of the row, from the shortest up. A reading is better when it passes over fewer words without
+// saying so, then when fewer words match nobody, then when no question is left that a word of the row answers
+// ("Cortez Masto Rosen": which Cortez?), then when it gives fewer people and has fewer pieces. A cut may not lose
+// somebody the reader finds without it, or a question it asks, unless their words are now part of a longer name
+// ("Young Kim" instead of Senator Young). And it may only bring in somebody new for a word the reader had no use
+// for, or as a longer name: "John Carson" is one person, not Mr. John and Mr. Carson. Gives the cuts, what they were
+// worked out to give, and what the row gave whole; null when the row is best left as it is.
+function spokenSplit(words, lead) {
+    const idx = nameWordIndex(), n = words.length;
+    const bare = s => idx.strip(s).replace(/[.,]/g, '').replace(/\u2019/g, "'");
+    const B = words.map(bare);
+    const who = p => [p.state, p.target, p.first, p.last].join('|');
+    const firstWords = p => bare(p.first || '').split(/[\s-]+/);
+    const holdsLast = (p, t) => {
+        const lw = bare(p.last || '').split(/[\s-]+/), b = B[t];
+        return lw.indexOf(b) !== -1 || (b.indexOf('-') !== -1 && b.split('-').every(x => lw.indexOf(x) !== -1));
+    };
+    // (the words of a district that has a name stand for the person who holds it: "Chittenden-Franklin Micklus", "Third Essex")
+    const seat = p => { const m = String(p.level || '').match(/ D-(.+)$/); return m && !/^\d+[A-Za-z]?$/.test(m[1]) ? ' ' + idx.strip(m[1]).replace(/[^a-z0-9]+/g, ' ') + ' ' : ''; };
+    const holds = (p, t) => holdsLast(p, t) || firstWords(p).indexOf(B[t]) !== -1 || (B[t].length >= 2 && firstMatch(String(p.first || ''), words[t])) ||
+        (B[t].length >= 2 && !!seat(p) && B[t].split('-').every(x => seat(p).indexOf(' ' + x + ' ') !== -1));
+    // two spellings of one first name: "Rafael" and "Raphael", "Katherine" and "Catherine", "Jon" and "John"
+    const near = (a, b) => {
+        if (a.length < 3 || b.length < 3 || Math.abs(a.length - b.length) > 2) return false;
+        let prev = [];
+        for (let j = 0; j <= b.length; j++) prev.push(j);
+        for (let i = 1; i <= a.length; i++) {
+            const row = [i];
+            for (let j = 1; j <= b.length; j++) row.push(Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)));
+            prev = row;
+        }
+        return prev[b.length] <= (Math.min(a.length, b.length) >= 5 ? 2 : 1);
+    };
+    // the title in front of the row is meant for each of them: after the first person it is written for one
+    const again = lead ? spokenWords.single(lead) : '';
+    const written = (i, k) => (lead ? (i ? again : lead) + ' ' : '') + words.slice(i, k).join(' ');
+    // (somebody a cut brings in has to hold the office the title names: "Senator James Ossoff" is not Rep. James and Sen. Ossoff)
+    const fits = p => !lead || !p.level || (/^(?:State )?Sen/.test(lead) ? /Senate/.test(p.level) : /House/.test(p.level));
+    const readLine = text => { try { return readTargets(text, {typed: true}); } catch (e) { return null; } };
+    const everyone = r => r.found.concat.apply(r.found, r.ambiguous.map(a => a.candidates));
+    // for each word from i up to k that has() holds: how many such words stand together there
+    const runs = (i, k, has) => {
+        const out = {};
+        let from = -1;
+        for (let t = i; t <= k; t++) {
+            if (t < k && has(t)) { if (from === -1) from = t; continue; }
+            if (from !== -1) { for (let x = from; x < t; x++) out[x] = t - from; from = -1; }
+        }
+        return out;
+    };
+    const longer = (unit, mine) => { const ts = Object.keys(mine); return ts.length > 0 && ts.every(t => (unit[t] || 0) > mine[t]); };
+
+    // What the reader makes of the words from i up to k on their own
+    const readings = {};
+    const reading = (i, k) => {
+        const key = i + ':' + k;
+        if (readings[key]) return readings[key];
+        const r = readLine(written(i, k)) || {found: [], ambiguous: [], notes: []};
+        const found = r.found, asks = r.ambiguous, people = everyone(r);
+        const flat = text => ' ' + idx.strip(text).replace(/[^a-z0-9'-]+/g, ' ') + ' ';
+        const quotes = (text, t) => text.indexOf(' ' + B[t] + ' ') !== -1;
+        const asked = asks.map(a => flat(a.context + ' ' + (a.former || '')));
+        // (what the reader says matches nobody: the words it names together were read as one name, "Field Director")
+        const unmatched = r.notes.map(note => (note.match(/^No match for "([^"]+)"/) || [])[1]).filter(Boolean).map(flat), said = flat(r.notes.join(' '));
+        const runOf = p => runs(i, k, t => holds(p, t));
+        // how long the longest name or question is that each word is part of
+        const unit = {};
+        const longest = mine => { for (const t in mine) unit[t] = Math.max(unit[t] || 0, mine[t]); };
+        people.map(runOf).concat(asked.map(text => runs(i, k, t => quotes(text, t)))).forEach(longest);
+        // (a word between somebody's first name and last name is part of the name: "Marjorie Taylor Greene",
+        // "Craig Steven Williams". The same inside the name a question is about.)
+        const inside = t => {
+            for (let a = Math.max(i, t - 2); a < t; a++) for (let c = t + 1; c < k && c - a <= 3; c++) {
+                const between = has => { for (let x = a + 1; x < c; x++) if (has(x)) return true; return false; };
+                if (people.some(p => firstWords(p).indexOf(B[a]) !== -1 && holdsLast(p, c) && !between(x => holdsLast(p, x)))) return true;
+                if (asks.some(q => { const cw = flat(q.context).trim().split(' '), ia = cw.indexOf(B[a]), ic = cw.indexOf(B[c]); return ia !== -1 && ic > ia && !between(x => cw.indexOf(B[x]) !== -1); })) return true;
+            }
+            return false;
+        };
+        for (let t = i; t < k; t++) if (!unit[t] && people.length && inside(t)) unit[t] = 3;
+        const free = new Set();          // the words this reading has no use for, or has not used
+        let dropped = 0, nobody = 0, open = 0;
+        // (a stretch that is nobody at all is answered as one name that matches nobody: it is said, and nobody is
+        // brought in for a part of it. "Rep. Bo Brown" is not Rep. Brown.)
+        if (!people.length) { nobody = k - i; for (let t = i; t < k; t++) unit[t] = k - i; }
+        for (let t = i; t < k && people.length; t++) {
+            if (unit[t]) {
+                // (a word that tells the people of a question apart, and was not used to: "Cortez Masto" asked about as "Cortez")
+                if (!found.some(p => holds(p, t)) && !asks.some((a, x) => quotes(asked[x], t) || a.candidates.every(p => holds(p, t))) && !inside(t)) { open++; free.add(t); }
+                continue;
+            }
+            if (B[t].length <= 1) continue;                                           // an initial
+            if (quotes(said, t)) { nobody++; continue; }                              // ("No match for ...": it is said, so nothing is lost)
+            // a first name the reader let pass, in front of a last name it knows: another spelling of that person's
+            // ("Rafael Warnock"), or a first name that is nobody's last name ("Kerry Hinkle": which Hinkle?). Not when
+            // that person's own first name is in the row already ("Tim Scott Rick Scott").
+            const theirs = t + 1 < k ? people.filter(p => holdsLast(p, t + 1) && !Object.keys(runOf(p)).some(x => +x !== t + 1 && !holdsLast(p, +x))) : [];
+            if (theirs.length && (theirs.some(p => firstWords(p).some(f => near(f, B[t]))) || (idx.first.has(B[t]) && !idx.last.has(B[t])))) continue;
+            free.add(t);
+            dropped++;
+        }
+        unmatched.forEach(text => longest(runs(i, k, t => !unit[t] && quotes(text, t))));
+        return (readings[key] = {i, k, found, asks, people, free, unit, runOf, asked, quotes, cost: [dropped, nobody, open, found.length + asks.length, 1]});
+    };
+    const better = (a, b) => { for (let x = 0; x < a.length; x++) if (a[x] !== b[x]) return a[x] < b[x]; return false; };
+    const code = t => B[t].length === 2 && !!US_STATE_NAMES[B[t].toUpperCase()];
+
+    // The best way to read the words from i up to k: as the reader reads them, or cut somewhere.
+    // (In a long row the reader is given the row itself and stretches of up to five words: nobody's name is longer.)
+    const reach = n > 8 ? 5 : n;
+    const bests = {};
+    const best = (i, k) => {
+        const key = i + ':' + k;
+        if (bests[key]) return bests[key];
+        const whole = k - i <= reach || (i === 0 && k === n) ? reading(i, k) : null;
+        let pick = whole ? {cost: whole.cost, cuts: [], found: whole.found, people: whole.people, unit: whole.unit, parts: [whole]} : null;
+        if (k - i > 1) {
+            const known = whole ? new Set(whole.people.map(who)) : null;
+            for (let j = i + 1; j < k; j++) {
+                // (a state's two letters are never somebody by themselves: "La Kennedy" is not Rep. De La Cruz and a Kennedy)
+                if ((j - i === 1 && code(i)) || (k - j === 1 && code(j))) continue;
+                const a = best(i, j), b = best(j, k), cost = a.cost.map((v, x) => v + b.cost[x]);
+                if (pick && !better(cost, pick.cost)) continue;
+                const found = a.found.concat(b.found), people = a.people.concat(b.people), parts = a.parts.concat(b.parts), unit = Object.assign({}, a.unit, b.unit);
+                if (whole) {
+                    const got = new Set(found.map(who)), given = new Set(people.map(who));
+                    if (whole.found.some(p => !got.has(who(p)) && !longer(unit, whole.runOf(p)))) continue;
+                    if (whole.asks.some((q, x) => !q.candidates.some(p => given.has(who(p))) && !longer(unit, runs(i, k, t => whole.quotes(whole.asked[x], t))))) continue;
+                    const uncalled = parts.some(part => part.people.some(p => {
+                        if (known.has(who(p))) return false;
+                        if (!fits(p)) return true;
+                        const mine = part.runOf(p);
+                        return !Object.keys(mine).some(t => whole.free.has(+t) || (whole.unit[t] || 0) < mine[t]);
+                    }));
+                    if (uncalled) continue;
+                }
+                pick = {cost, cuts: a.cuts.concat([j], b.cuts), found, people, unit, parts};
+            }
+        }
+        if (!pick) { const w = reading(i, k); pick = {cost: w.cost, cuts: [], found: w.found, people: w.people, unit: w.unit, parts: [w]}; }
+        return (bests[key] = pick);
+    };
+    const top = best(0, n);
+    if (!top.cuts.length) return null;
+    // The row is read once more the way it will be written. It has to give what the pieces gave: if it does not, the
+    // row stays as it was.
+    const pieces = [];
+    top.cuts.concat([n]).reduce((from, c) => { pieces.push(written(from, c)); return c; }, 0);
+    const after = readLine(pieces.join(', '));
+    if (!after) return null;
+    const afterFound = new Set(after.found.map(who)), expected = new Set(top.people.map(who));
+    if (top.found.some(p => !afterFound.has(who(p))) || after.found.some(p => !expected.has(who(p)))) return null;
+    return {cuts: top.cuts, found: top.found, people: top.people, was: reading(0, n)};
+}
+
+// Names on a typed or spoken line that the reader passed over without a word: "add Collins, Tilis and King" (Tilis
+// is nobody on file), "collins cane and tillis" (the microphone heard "cane"). Only on a line that is a plain request:
+// names, and around them words such as "add", "and", "30 patches a day". Each is said the way the reader says a name
+// that matches nobody. parsed: what the reader made of the line.
+function spokenMissed(text, parsed) {
+    if (!parsed || text.indexOf('\n') !== -1 || text.length > 200) return [];
+    const people = parsed.found.concat.apply(parsed.found, parsed.ambiguous.map(a => a.candidates));
+    if (!people.length) return [];                 // (a line with nobody on it is answered as a whole)
+    const W = spokenWords, idx = nameWordIndex(), toks = spokenTokens(text);
+    const bare = s => idx.strip(s).replace(/[.,]/g, '').replace(/\u2019/g, "'");
+    const low = s => s.toLowerCase().replace(/[.!?]+$/, '');
+    const capital = s => /^[A-Z\u00C0-\u00DE]/.test(s);
+    const lettersOnly = s => /^[A-Za-z\u00C0-\u024F][A-Za-z\u00C0-\u024F.'\u2019-]*$/.test(s);
+    const said = ' ' + idx.strip(parsed.ambiguous.map(a => a.context + ' ' + (a.former || '')).concat(parsed.notes).join(' ')).replace(/[^a-z0-9'-]+/g, ' ') + ' ';
+    const lastOf = (p, b) => { const lw = bare(p.last || '').split(/[\s-]+/); return lw.indexOf(b) !== -1 || (b.indexOf('-') !== -1 && b.split('-').every(x => lw.indexOf(x) !== -1)); };
+    const firstOf = (p, b, w) => bare(p.first || '').split(/[\s-]+/).indexOf(b) !== -1 || (b.length >= 2 && firstMatch(String(p.first || ''), w));
+    const joins = tok => !!tok && tok.kind === 'word' && /^(?:and|or|&)$/i.test(tok.text);
+    const filler = tok => tok.kind === 'state' || !!W.titles[low(tok.text)] || /^state$/i.test(tok.text) || /^[DRI]-[A-Z]{2}$/.test(tok.text) || /^[A-Z]{1,2}$/.test(tok.text) ||
+        (/^[A-Za-z]{2}$/.test(tok.text) && !!US_STATE_NAMES[tok.text.toUpperCase()] && !people.some(p => firstOf(p, tok.text.toLowerCase(), tok.text) || lastOf(p, tok.text.toLowerCase()))) || joins(tok) || W.listWords.has(low(tok.text));
+    // (the words of a district that has a name stand for the person who holds it: "Chittenden-Franklin Micklus")
+    const seat = p => { const m = String(p.level || '').match(/ D-(.+)$/); return m && !/^\d+[A-Za-z]?$/.test(m[1]) ? ' ' + idx.strip(m[1]).replace(/[^a-z0-9]+/g, ' ') + ' ' : ''; };
+    const seatOf = (p, b) => !!seat(p) && b.split('-').every(x => seat(p).indexOf(' ' + x + ' ') !== -1);
+    const at = [];                                 // the words of the line, one after the other
+    toks.forEach((tok, i) => { if (tok.kind !== 'sep') at.push(i); });
+    const comma = (a, b) => toks.slice(a + 1, b).some(x => /[,;]/.test(x.text));
+    const missed = [];
+    for (let x = 0; x < at.length; x++) {
+        const tok = toks[at[x]];
+        // (a line that names a district is left to the reader: "VT HD Chittenden-Franklin Micklus", "MA SD Third Essex".
+        // "SD" alone in front of a name is South Dakota.)
+        if (/^(?:HD|CD|SH|SS|AD|LD)$/.test(tok.text) || (tok.text === 'SD' && x > 0 && /^[A-Z]{2}$/.test(toks[at[x - 1]].text)) || /^[A-Z]{2}-/.test(tok.text)) return [];
+        if (/(?:'|\u2019)(?:m|re|t|ll|ve|d)$/i.test(tok.text)) return [];                 // ("don't", "we'll": a sentence)
+        if (/^(?:[A-Za-z]\.)+[A-Za-z]?$/.test(tok.text)) continue;                           // (initials: "T.J.", "J.D.")
+        if (filler(tok)) continue;
+        // a number counts patches or days here ("30 patches a day", "for 2 days"); any other number is a district or a
+        // date, and a line with one of those is left to the reader
+        if (/^\d+$/.test(tok.text.replace(/[.,]$/, ''))) {
+            if (spokenQuantityAfter(toks.slice(at[x] + 1).map(y => y.text).join(''))) continue;
+            return [];
+        }
+        // anything else on the line (a sentence, a district, a time, a web address): this is not a plain request, nothing is said
+        if (!lettersOnly(tok.text) || /^(?:HD|SD|CD|SH|SS|AD|LD)\b/.test(tok.text) || SENTENCE_WORDS.has(tok.text.toLowerCase()) || W.notNames.has(low(tok.text)) || W.chatter.has(low(tok.text))) return [];
+        const shortened = /(?:'|\u2019)s$/i.test(tok.text);
+        const b = bare(tok.text).replace(/'s$|s'$/, '');                             // ("Collins's office")
+        if (b.length <= 1) continue;
+        const onFile = idx.last.has(b) || idx.first.has(b) || b.split('-').some(p => p.length > 1 && idx.last.has(p));
+        if (shortened && !onFile) return [];                                          // ("Here's the list", "that's all")
+        if (/^[A-Z.]+$/.test(tok.text) && !onFile) continue;                          // ("URGENT", "GOTV": capitals that are nobody's name)
+        const prev = x ? toks[at[x - 1]] : null, next = x + 1 < at.length ? toks[at[x + 1]] : null;
+        if (!capital(tok.text)) {
+            if (onFile) { if (everydayNameWords.has(tok.text.toLowerCase()) && !people.some(p => lastOf(p, b) || firstOf(p, b, tok.text))) continue; }
+            else {
+                // a word with no capital that is nobody's name counts only as an item of the list by itself:
+                // "collins, cane, tillis", "collins cane and tillis", not the "tomorrow" of "add collins tomorrow"
+                const name = tok2 => !filler(tok2) && lettersOnly(tok2.text) && (capital(tok2.text) || idx.last.has(bare(tok2.text)));
+                const breakL = !!prev && (joins(prev) || comma(at[x - 1], at[x])), breakR = !!next && (joins(next) || comma(at[x], at[x + 1]));
+                const sideL = !prev || breakL || /^(?:add|include|including|call|calls|calling|target|targets|to|plus|also)$/i.test(prev.text) || !!W.titles[low(prev.text)] || name(prev);
+                const sideR = !next || breakR || name(next);
+                if (!((breakL || breakR) && sideL && sideR)) return [];
+            }
+        }
+        if (people.some(p => lastOf(p, b) || firstOf(p, b, tok.text) || seatOf(p, b)) || said.indexOf(' ' + b + ' ') !== -1) continue;
+        // a word inside a name that was read ("Marjorie Taylor Greene": the question is about Marjorie Greene)
+        const wordAt = y => y >= 0 && y < at.length && !filler(toks[at[y]]) && lettersOnly(toks[at[y]].text) ? bare(toks[at[y]].text) : '';
+        const b0 = !comma(at[Math.max(0, x - 1)], at[x]) ? wordAt(x - 1) : '', b1 = x + 1 < at.length && !comma(at[x], at[x + 1]) ? wordAt(x + 1) : '';
+        if (b0 && b1 && (people.some(p => bare(p.first || '').split(/[\s-]+/).indexOf(b0) !== -1 && lastOf(p, b1)) ||
+            parsed.ambiguous.some(q => { const cw = idx.strip(q.context).replace(/[^a-z0-9'-]+/g, ' ').trim().split(' '); return cw.indexOf(b0) !== -1 && cw.indexOf(b1) > cw.indexOf(b0); }))) continue;
+        // a first name in front of a last name that was read ("Kerry Hinkle": the reader asks which Hinkle)
+        const nb = next && !filler(next) && lettersOnly(next.text) && !comma(at[x], at[x + 1]) ? bare(next.text) : '';
+        if (nb && idx.first.has(b) && people.some(p => lastOf(p, nb))) continue;
+        if (nb && people.some(p => lastOf(p, nb) && bare(p.first || '').split(/[\s-]+/).some(f => f.length >= 3 && b.length >= 3 && (f.slice(0, 3) === b.slice(0, 3) || f.slice(-3) === b.slice(-3))))) continue;
+        const last = missed[missed.length - 1];
+        if (last && last.to === x - 1 && !comma(at[x - 1], at[x])) { last.to = x; last.text += ' ' + tok.text; }
+        else missed.push({to: x, text: tok.text});
+    }
+    return missed.map(m => `No match for "${m.text.replace(/[.,;:!?]+$/, '')}".`);
+}
+
+// "skip tillis", "collins and king but not tillis": the reader takes a word after "skip" or "not" for a name only when
+// it has a capital letter (in an email "not sure" and "no calls" are not people), and without one it used to ADD the
+// person the line leaves out. A word there that is somebody's last name gets its capital: always when it is no
+// everyday word, and an everyday one after "skip" or "except" ("skip king"), or after "not" when the line names
+// somebody else as well ("collins and tillis but not king"; "not long" stays as it is).
+function spokenLeftOut(text) {
+    const idx = nameWordIndex(), starts = [];
+    const clear = w => { const b = idx.strip(w); return b.length > 1 && idx.last.has(b) && !everydayNameWords.has(b) && !SENTENCE_WORDS.has(b) && !spokenWords.notNames.has(b) && !spokenWords.listWords.has(b); };
+    const others = text.split(/[^A-Za-z\u00C0-\u024F'\u2019-]+/).filter(clear).length;
+    let m, out = text;
+    EXCL_LEAD.lastIndex = 0;
+    while ((m = EXCL_LEAD.exec(text)) !== null) starts.push({at: m.index + m[0].length, verb: !!m[1]});
+    EXCL_LEAD.lastIndex = 0;
+    starts.forEach(lead => {
+        const at = lead.at, rest = text.substring(at, at + 80), title = (rest.match(EXCL_TITLE_START) || [''])[0];
+        const word = (rest.substring(title.length).match(/^[a-z][a-z\u00DF-\u00FF'\u2019-]+/) || [''])[0], b = idx.strip(word).replace(/\u2019/g, "'");
+        if (!word || !idx.last.has(b) || SENTENCE_WORDS.has(b) || spokenWords.notNames.has(b) || spokenWords.listWords.has(b)) return;
+        if (everydayNameWords.has(b) && !others && !lead.verb) return;
+        const p = at + title.length;
+        out = out.substring(0, p) + out.charAt(p).toUpperCase() + out.substring(p + 1);
+    });
+    return out;
+}
+
+// A line the way it would be written. Whatever goes wrong in here, the line is read as it came.
+// What is certain is done first (a title, a district, a name after "skip"); it is only undone when it would change
+// who the line leaves out. Giving a word a capital letter because it could be a name, and cutting a row of names, are
+// kept only when nobody is lost whom the line gives without them, and nobody is left out who was not: only a row
+// of names may trade one person for another (the longer name), and says which.
+function writtenForm(text) {
+    try {
+        const idx = nameWordIndex();
+        const who = p => [p.state, p.target, p.first, p.last].join('|');
+        const read = t => extractTargets(t, {typed: true});
+        const left = r => JSON.stringify((r.excluded || []).map(x => x.label).sort());
+        let line0 = spokenLeftOut(String(text));
+        // ("hey add Collins and King": a greeting in front of a request is no part of it)
+        const hey = line0.match(/^\s*(?:hey|hello)\b[,!.]?\s+(?=\S)/i);
+        if (hey && line0.slice(hey[0].length).split(/[^A-Za-z\u00C0-\u024F'\u2019-]+/).some(w => w.length > 1 && (idx.last.has(idx.strip(w)) || !!spokenWords.titles[w.toLowerCase()]))) line0 = line0.slice(hey[0].length);
+        const line = spokenDistricts(line0), given = {replaced: []};
+        const sure = spokenNames(line, null, true), out = spokenNames(line, given);
+        if (out === line0) return line0;
+        const r0 = read(line0), r1 = sure === line0 ? r0 : read(sure);
+        if (left(r1) !== left(r0)) return line0;
+        if (out === sure) return sure;
+        const r2 = read(out), kept = new Set(r2.found.map(who).concat(given.replaced));
+        return left(r2) === left(r1) && r1.found.every(p => kept.has(who(p))) ? out : sure;
+    }
+    catch (e) { lastError = String(e && e.stack || e); if (window.console) console.error(e); return text; }
+}
+
 // Where a message goes: the answer to an open question, a change, or something to read
-function routeMessage(text) {
-    const t = text.trim();
+// (spoken: the words came from the microphone)
+function routeMessage(text, spoken) {
+    let t = text.trim();
     const oneLine = t.indexOf('\n') === -1;
     const short = oneLine && t.length <= 140;
+    // a short line, and anything that was said to the microphone, is first put the way it would be written
+    if (short || (spoken && oneLine)) { t = writtenForm(t); text = t; }
     if (short) {
         // "remove Collins and add Tillis", "add Tillis, then drop Collins": each part is carried out on its own
         const parts = t.split(/\s*(?:[,;]|\band\b|\bthen\b|\bbut\b)\s*(?:and\s+|then\s+)?(?=(?:please\s+)?(?:also\s+)?(?:add|include|remove|drop|delete|take\s+out|take\s+off)\b)/i).map(x => x.trim()).filter(Boolean);
@@ -2555,6 +3373,8 @@ function readMessage(textIn, typed, fromBox) {
     const settings = findCampaignSettings(text);
     const changed = applySettings(settings);
     const parsed = typed ? extractTargets(text, typedOpts()) : extractTargets(text);
+    // (a name on a typed or spoken line that was passed over is said, the way a name that matches nobody is)
+    if (typed) { try { spokenMissed(text, parsed).forEach(note => { if (parsed.notes.indexOf(note) === -1) parsed.notes.push(note); }); } catch (e) { if (window.console) console.error(e); } }
     parseNotes = parsed.notes;
     window._parseNotesForTest = parsed.notes;
     window._resolvedForTest = parsed.found;
@@ -3106,7 +3926,9 @@ function helpMessage() {
         `<li>"all Ohio state senators", "the whole US Senate", "Texas House Republicans": a full group.</li>` +
         `<li>"who is NY-14?": looks somebody up without adding them.</li>` +
         `<li>"what's on the list?": where things stand.</li>` +
-        `<li>"add to table", "export", "undo", "start over".</li></ul>` +
+        `<li>"add to table", "export", "undo", "start over".</li>` +
+        (speech.api && !speech.off ? `<li>The microphone button: say any of this instead of typing it. The words go into the message box, and nothing is sent until you press Send.</li>`
+            : `<li>To speak instead of typing here, use your keyboard's dictation: the microphone key on a phone, Fn twice on a Mac, Windows key + H on a PC.</li>`) + `</ul>` +
         `<p class="muted">${esc(dataFreshnessLine())}</p>`);
 }
 
@@ -6409,6 +7231,7 @@ function lookupOnline(name) {
 // ---- Start
 calcTotal();
 initComposer();
+initSpeaking();
 welcome();
 </script>
 </body>
