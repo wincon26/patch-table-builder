@@ -4,9 +4,10 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Patch Table Builder</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&display=swap" media="print" onload="this.media='all'">
     <style>
-        @import url('https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&display=swap');
-
         * { margin: 0; padding: 0; box-sizing: border-box; }
         :root {
             --bg: #f0f2f5;
@@ -17,7 +18,9 @@
             --accent: #059669;
             --accent-light: #d1fae5;
             --warn: #d97706;
-            --warn-light: #fef3c7;
+            --warn-light: #fffbeb;
+            --warn-line: #fcd34d;
+            --warn-text: #92400e;
             --danger: #dc2626;
             --danger-light: #fee2e2;
             --purple: #7c3aed;
@@ -30,36 +33,45 @@
             --shadow-lg: 0 4px 12px rgba(0,0,0,0.1), 0 2px 4px rgba(0,0,0,0.06);
             --radius: 8px;
         }
-        body { font-family: 'DM Sans', sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+        html, body { height: 100%; }
+        body { font-family: 'DM Sans', -apple-system, 'Segoe UI', Roboto, sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; -webkit-text-size-adjust: 100%; }
+        [hidden] { display: none !important; }
+        :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 
-        .container { max-width: 1200px; margin: 0 auto; padding: 24px 16px; }
+        .app { max-width: 1560px; margin: 0 auto; padding: 20px 16px 24px; }
 
-        .header { margin-bottom: 24px; }
-        .header h1 { font-size: 28px; font-weight: 700; letter-spacing: -0.03em; color: var(--text); }
-        .header p { font-size: 15px; color: var(--text-secondary); margin-top: 4px; }
+        .top { display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 10px 20px; margin-bottom: 16px; }
+        .top h1 { font-size: 26px; font-weight: 700; letter-spacing: -0.03em; color: var(--text); }
+        .top p { font-size: 14px; color: var(--text-secondary); margin-top: 2px; }
 
-        .badges { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+        .badges { display: flex; flex-wrap: wrap; gap: 8px; }
         .badge { font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 20px; display: inline-flex; align-items: center; gap: 4px; }
         .badge.blue { background: var(--primary-light); color: var(--primary); }
         .badge.green { background: var(--accent-light); color: var(--accent); }
         .badge.purple { background: var(--purple-light); color: var(--purple); }
 
-        .card { background: var(--card); border-radius: var(--radius); border: 1px solid var(--border); padding: 24px; margin-bottom: 16px; box-shadow: var(--shadow); }
-        .card-title { font-size: 16px; font-weight: 600; margin-bottom: 16px; display: flex; align-items: center; gap: 8px; }
+        .layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+        .sheet { min-width: 0; }
 
-        textarea, input[type="text"], input[type="number"] {
-            width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px;
+        .card { background: var(--card); border-radius: var(--radius); border: 1px solid var(--border); padding: 20px; margin-bottom: 16px; box-shadow: var(--shadow); }
+        .card-title { font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+        .card-title + .collapsible-body { margin-top: 14px; }
+
+        textarea, input[type="text"], input[type="number"], select {
+            width: 100%; padding: 9px 11px; border: 1px solid var(--border); border-radius: 6px;
             font-family: inherit; font-size: 14px; color: var(--text); transition: border-color 0.15s;
             background: #fafbfc;
         }
-        textarea:focus, input:focus { outline: none; border-color: var(--border-focus); background: #fff; }
-        textarea { resize: vertical; font-family: 'DM Sans', monospace; font-size: 13px; line-height: 1.5; }
+        textarea:focus, input:focus, select:focus { outline: none; border-color: var(--border-focus); background: #fff; }
+        textarea { resize: vertical; line-height: 1.5; }
 
         .btn {
-            display: inline-flex; align-items: center; gap: 6px; padding: 9px 16px;
+            display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 16px;
             border: none; border-radius: 6px; font-family: inherit; font-size: 13px;
-            font-weight: 600; cursor: pointer; transition: all 0.15s;
+            font-weight: 600; cursor: pointer; transition: background 0.15s; background: #eef0f3; color: var(--text);
         }
+        .btn:hover { background: #e2e5ea; }
+        .btn:disabled { opacity: 0.5; cursor: default; }
         .btn-primary { background: var(--primary); color: #fff; }
         .btn-primary:hover { background: var(--primary-hover); }
         .btn-accent { background: var(--accent); color: #fff; }
@@ -70,68 +82,166 @@
         .btn-ghost:hover { background: #f9fafb; }
         .btn-purple { background: var(--purple); color: #fff; }
         .btn-purple:hover { background: #6d28d9; }
+        .btn-small { font-size: 12px; padding: 6px 12px; }
+        .link-btn { background: none; border: none; font-family: inherit; font-size: 13px; font-weight: 600; color: var(--primary); cursor: pointer; padding: 4px 2px; }
+        .link-btn:hover { text-decoration: underline; }
+        .link-btn:disabled { color: var(--text-secondary); cursor: default; text-decoration: none; }
 
         .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 
-        .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
         .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
-        .grid-6 { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
 
-        label { display: block; font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px; text-transform: uppercase; letter-spacing: 0.04em; }
+        label { display: block; font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px; }
 
-        .stat-card { background: #fafbfc; border: 1px solid var(--border); border-radius: 6px; padding: 12px; text-align: center; }
-        .stat-label { font-size: 11px; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600; }
-        .stat-value { font-size: 26px; font-weight: 700; color: var(--primary); margin-top: 2px; }
+        /* ---- The conversation */
+        .chat { background: var(--card); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+        /* (stacked above the table, the conversation is a card of its own height, and what is in it keeps a readable width) */
+        .chat { height: clamp(440px, 64vh, 660px); --pad: max(16px, calc((100% - 780px) / 2)); }
+        .chat-head { display: flex; justify-content: space-between; align-items: center; padding: 10px var(--pad); border-bottom: 1px solid var(--border); }
+        .chat-head h2 { font-size: 15px; font-weight: 600; }
+        /* (no overscroll-behavior here: where the table sits under the conversation, scrolling on past the end of the conversation has to move the page) */
+        .chat-log { flex: 1; min-height: 0; padding: 16px var(--pad); overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+        .chat-log > :first-child { margin-top: auto; }      /* a short conversation sits at the bottom, next to the message box */
 
-        .found-box { background: var(--accent-light); border: 1px solid #a7f3d0; border-radius: 6px; padding: 12px; margin-top: 12px; }
-        .found-box .item { font-size: 13px; padding: 3px 0; color: #065f46; }
+        .chat-msg { font-size: 14px; line-height: 1.5; max-width: 100%; overflow-wrap: anywhere; }
+        .chat-msg p + p, .chat-msg p + div, .chat-msg div + p, .chat-msg ul + p, .chat-msg p + ul { margin-top: 8px; }
+        .chat-msg.user { align-self: flex-end; max-width: 88%; background: var(--primary); color: #fff; padding: 8px 12px; border-radius: 12px 12px 3px 12px; white-space: pre-wrap; }
+        .chat-msg.user .more-btn { display: block; margin-top: 6px; background: none; border: none; color: #dbe6fb; font-family: inherit; font-size: 12px; font-weight: 600; text-decoration: underline; cursor: pointer; padding: 0; }
+        .chat-msg.system { align-self: stretch; color: var(--text); }
+        .chat-msg.system.question { background: var(--warn-light); border-left: 3px solid var(--warn); border-radius: 0 8px 8px 0; padding: 10px 12px; }
+        .chat-msg.system.question.answered { background: #f9fafb; border-left-color: var(--border); color: var(--text-secondary); }
+        .chat-msg.resolved { align-self: stretch; color: #065f46; }
+        .chat-msg.resolved .who span { color: #047857; }
+        .chat-msg .muted, .chat-msg.muted { color: var(--text-secondary); }
+        .chat-msg ul { margin-left: 18px; }
+        .chat-msg li { margin: 2px 0; }
+        .q-count { display: block; font-size: 12px; font-weight: 600; color: var(--warn-text); margin-bottom: 2px; }
+        .chat-msg.question.answered .q-count { color: var(--text-secondary); }
 
-        .chat-msg { padding:10px 14px; border-radius:8px; margin-bottom:8px; font-size:13px; line-height:1.5; max-width:90%; }
-        .chat-msg.system { background:#f3f4f6; color:var(--text); }
-        .chat-msg.user { background:var(--primary-light); color:var(--primary); margin-left:auto; text-align:right; }
-        .chat-msg.resolved { background:var(--accent-light); color:#065f46; }
-        .chat-quick-btns { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
-        .chat-quick-btns button { padding:5px 12px; border:1px solid var(--border); border-radius:16px; background:#fff; font-family:inherit; font-size:12px; cursor:pointer; transition:all 0.15s; }
-        .chat-quick-btns button:hover { background:var(--primary-light); border-color:var(--primary); color:var(--primary); }
+        .who { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.2fr) auto; gap: 2px 12px; padding: 3px 0; font-size: 13.5px; align-items: baseline; }
+        .who span { color: var(--text-secondary); }
+        .who .tel { font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .people { border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); padding: 4px 0; margin-top: 6px; }
+        .people + p { margin-top: 8px; }
+
+        .notes { background: var(--warn-light); border: 1px solid var(--warn-line); border-radius: 6px; padding: 10px 12px; margin-top: 8px; font-size: 13px; color: var(--warn-text); }
+        .notes b { display: block; margin-bottom: 2px; }
+        .notes div { padding: 2px 0; }
+        .web-answer { white-space: pre-wrap; background: #f9fafb; border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; }
+
+        .chat-quick-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+        .chat-quick-btns button { padding: 6px 12px; border: 1px solid #cfd4dc; border-radius: 16px; background: #fff; color: var(--text); font-family: inherit; font-size: 13px; cursor: pointer; transition: background 0.15s, border-color 0.15s; text-align: left; }
+        .chat-quick-btns button:hover:not(:disabled) { background: var(--primary-light); border-color: var(--primary); color: var(--primary); }
+        .chat-quick-btns button.primary { background: var(--primary); border-color: var(--primary); color: #fff; font-weight: 600; }
+        .chat-quick-btns button.primary:hover:not(:disabled) { background: var(--primary-hover); color: #fff; }
+        .chat-quick-btns button.quiet { color: var(--text-secondary); }
+        .chat-quick-btns button:disabled { opacity: 0.5; cursor: default; }
+        .chat-quick-btns button.chosen:disabled { opacity: 1; background: var(--accent-light); border-color: #a7f3d0; color: #065f46; font-weight: 600; }
+
+        /* What has been read and is waiting to go into the table */
+        .tray { border-top: 1px solid #a7f3d0; background: #f0fdf7; }
+        .tray-bar { display: flex; align-items: center; gap: 10px; padding: 8px var(--pad); flex-wrap: wrap; }
+        .tray-count { font-size: 13px; color: #065f46; margin-right: auto; }
+        .tray-list { max-height: 190px; overflow-y: auto; padding: 4px var(--pad) 8px; border-top: 1px solid #d1fae5; }
+        .tray-list .item { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.2fr) auto auto; gap: 2px 10px; align-items: center; font-size: 13px; padding: 3px 0; color: #065f46; }
+        .tray-list .item span { color: #047857; }
+        .tray-list .item .tel { font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .tray-list .item button { background: none; border: none; color: var(--danger); cursor: pointer; font-size: 15px; line-height: 1; padding: 4px 8px; border-radius: 4px; }
+        .tray-list .item button:hover { background: var(--danger-light); }
+        .tray-all .link-btn { color: var(--danger); font-size: 12px; padding: 4px 0; }
+
+        .composer { display: flex; gap: 8px; align-items: flex-end; padding: 12px var(--pad); border-top: 1px solid var(--border); }
+        .composer textarea { flex: 1; min-height: 44px; max-height: 220px; resize: none; font-size: 14px; background: #fff; }
+        .composer .btn { height: 44px; padding: 0 18px; font-size: 14px; }
+        .composer-hint { font-size: 12px; color: var(--text-secondary); padding: 0 var(--pad) 10px; margin-top: -4px; }
+
+        /* ---- The table side */
+        .settings-row { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid var(--border); }
+        .settings-row .field { width: 120px; }
+        .settings-row input { text-align: center; font-variant-numeric: tabular-nums; }
+        .settings-total { font-size: 14px; color: var(--text-secondary); padding-bottom: 9px; }
+        .settings-total b { font-size: 20px; font-weight: 700; color: var(--primary); font-variant-numeric: tabular-nums; }
+        .settings-hint { flex-basis: 100%; font-size: 13px; color: var(--warn-text); background: var(--warn-light); border: 1px solid var(--warn-line); border-radius: 6px; padding: 8px 12px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 
         table { width: 100%; border-collapse: collapse; font-size: 13px; }
         thead { background: #f9fafb; }
-        th { text-align: left; padding: 10px 12px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-secondary); border-bottom: 2px solid var(--border); }
-        td { padding: 8px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+        th { text-align: left; padding: 8px 5px; font-size: 11.5px; letter-spacing: -0.01em; font-weight: 600; color: var(--text-secondary); border-bottom: 2px solid var(--border); white-space: nowrap; }
+        td { padding: 5px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+        th:first-child, td:first-child { padding-left: 8px; }
         tr:hover td { background: #f9fafb; }
-        td input[type="number"] { width: 60px; padding: 4px 6px; font-size: 13px; text-align: center; }
-        td input[type="text"] { width: 100%; padding: 4px 6px; font-size: 13px; }
+        td input[type="number"] { width: 50px; padding: 4px 2px; font-size: 13px; text-align: center; font-variant-numeric: tabular-nums; }
+        td input[type="text"] { width: 100%; min-width: 64px; padding: 4px 6px; font-size: 13px; }
+        /* (wide enough to read a name and a title; the table scrolls sideways when the window is narrower than that) */
+        td input.c-first { min-width: 72px; } td input.c-last { min-width: 86px; } td input.c-title { min-width: 140px; } td input.c-pron { min-width: 64px; }
+        td input.c-phone { width: 116px; min-width: 116px; font-variant-numeric: tabular-nums; }
         .delete-btn { color: var(--danger); cursor: pointer; font-weight: 600; font-size: 12px; border: none; background: none; font-family: inherit; }
         .delete-btn:hover { text-decoration: underline; }
+        .delete-btn .x { display: none; font-size: 14px; padding: 0 4px; }
 
-        .empty-state { text-align: center; padding: 40px 16px; color: var(--text-secondary); }
+        .empty-state { text-align: center; padding: 36px 16px; color: var(--text-secondary); }
 
         .table-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 8px; }
-        .table-count { font-size: 14px; font-weight: 600; color: var(--text); }
-
-        .footer-info { font-size: 12px; color: var(--text-secondary); margin-top: 16px; padding: 12px; background: #f9fafb; border-radius: 6px; border: 1px solid var(--border); }
-        .footer-info strong { color: var(--text); }
-
+        .table-count { font-size: 15px; font-weight: 600; color: var(--text); }
+        .table-sum { font-size: 13px; font-weight: 400; color: var(--text-secondary); margin-left: 8px; }
         .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 6px; }
 
-        @media (max-width: 768px) {
-            .grid-2, .grid-3, .grid-6 { grid-template-columns: 1fr; }
-            .container { padding: 12px 8px; }
-            .card { padding: 16px; }
-        }
+        .manual-grid { display: grid; grid-template-columns: 64px 84px 92px 1fr 1fr; gap: 8px; }
+        .manual-grid + .manual-grid { grid-template-columns: 1.4fr 1fr 1fr 80px 80px; margin-top: 8px; }
+        .form-msg { font-size: 13px; color: var(--warn-text); margin-top: 10px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+        .footer-info { font-size: 12px; line-height: 1.5; color: var(--text-secondary); padding: 12px; background: #f9fafb; border-radius: 6px; border: 1px solid var(--border); }
+        .footer-info strong { color: var(--text); }
 
         .collapsible-header { cursor: pointer; user-select: none; }
         .collapsible-header:hover { opacity: 0.8; }
         .collapse-icon { transition: transform 0.2s; display: inline-block; font-size: 12px; }
         .collapsed .collapse-icon { transform: rotate(-90deg); }
         .collapsed .collapsible-body { display: none; }
+
+        .toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); max-width: min(520px, calc(100vw - 24px)); background: #1f2937; color: #fff; font-size: 13px; line-height: 1.4; padding: 10px 14px; border-radius: 8px; box-shadow: var(--shadow-lg); z-index: 50; cursor: pointer; }
+
+        /* Wide screens: the conversation stays put on the left while the table scrolls on the right */
+        @media (min-width: 1340px) and (min-height: 560px) {
+            body { overflow: hidden; }
+            .app { height: 100vh; display: flex; flex-direction: column; padding-bottom: 16px; }
+            .layout { flex: 1; min-height: 0; grid-template-columns: clamp(340px, 28%, 470px) minmax(0, 1fr); align-items: stretch; }
+            .chat { height: 100%; --pad: 16px; }
+            .sheet { overflow-y: auto; padding-right: 4px; }
+            .sheet .card { padding: 16px 14px; }
+            /* (the table gets what is left; "Remove" is a cross here so that it fits without scrolling sideways) */
+            .delete-btn .word { display: none; } .delete-btn .x { display: inline; }
+        }
+        @media (max-width: 768px) {
+            .app { padding: 10px 8px 20px; }
+            .top { margin-bottom: 10px; }
+            .top h1 { font-size: 21px; }
+            .top p, .badges { display: none; }
+            /* the conversation fills the screen, with the message box at the bottom of it */
+            .chat { height: calc(100vh - 62px); height: calc(100dvh - 62px); min-height: 380px; max-height: 900px; }
+            .card { padding: 14px; }
+            .grid-3 { grid-template-columns: 1fr; }
+            .manual-grid, .manual-grid + .manual-grid { grid-template-columns: 1fr 1fr; }
+            .who { grid-template-columns: minmax(0, 1fr) auto; }
+            .who span:not(.tel) { grid-column: 1 / -1; grid-row: 2; }
+            .tray-list .item { grid-template-columns: minmax(0, 1fr) auto auto; }
+            .tray-list .item span:not(.tel) { grid-column: 1 / -1; grid-row: 2; }
+            .composer-hint { display: none; }
+            /* (an iPhone zooms the page in when a box with smaller type than this is tapped) */
+            .composer textarea, .settings-row input, .manual-grid input, .grid-3 select { font-size: 16px; }
+            .chat-msg.user { max-width: 94%; }
+            .settings-row .field { width: calc(50% - 6px); }
+            .settings-total { flex-basis: 100%; padding-bottom: 0; }
+        }
+        @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
     </style>
 </head>
 <body>
-<div class="container">
-    <div class="header">
-        <h1>Patch Table Builder</h1>
-        <p>Paste client emails to auto-extract targets, or add manually</p>
+<div class="app">
+    <div class="top">
+        <div>
+            <h1>Patch Table Builder</h1>
+            <p>Paste a client's email or type who to call. The patch table builds as you go.</p>
+        </div>
         <div class="badges">
             <span class="badge blue">100 Senators</span>
             <span class="badge green">435 House Members</span>
@@ -139,158 +249,132 @@
         </div>
     </div>
 
-    <!-- Email Parser -->
-    <div class="card">
-        <div class="card-title collapsible-header" onclick="toggleSection(this)">
-            <span class="collapse-icon">▼</span> Paste Client Email
-        </div>
-        <div class="collapsible-body">
-            <textarea id="emailInput" rows="7" placeholder="Example:&#10;Targets: AK Murkowski, Sullivan, CA-11 Pelosi, NY-14 AOC, MI-SH-74 Hope&#10;30 patches per office, 2 days"></textarea>
-            <div class="btn-row">
-                <button class="btn btn-primary" onclick="parseEmail()">Parse &amp; Extract</button>
-                <button class="btn btn-ghost" onclick="document.getElementById('emailInput').value=''">Clear</button>
+    <div class="layout">
+        <!-- The conversation: everything the page reads, asks and does is said here -->
+        <div class="chat">
+            <div class="chat-head">
+                <h2>Conversation</h2>
+                <button type="button" class="link-btn" onclick="startOver()">Start over</button>
             </div>
+            <div class="chat-log" id="chatMessages" role="log" aria-live="polite"></div>
+            <div class="tray" id="pendingTray" hidden></div>
+            <form class="composer" onsubmit="sendMessage(); return false;">
+                <textarea id="emailInput" rows="1" aria-label="Message" placeholder="Paste the email, or type here"></textarea>
+                <button class="btn btn-primary" type="submit">Send</button>
+            </form>
+            <div class="composer-hint">Enter sends. Shift+Enter starts a new line.</div>
         </div>
-    </div>
 
-    <!-- Extracted Info (hidden by default) -->
-    <div class="card" id="extractedInfo" style="display:none; border-color: #a7f3d0;">
-        <div class="card-title" style="color:#065f46;">Found Information</div>
-        <div class="grid-3">
-            <div class="stat-card"><div class="stat-label">Patches/Day</div><div class="stat-value" id="extractedPatches">-</div></div>
-            <div class="stat-card"><div class="stat-label">Days</div><div class="stat-value" id="extractedDays">-</div></div>
-            <div class="stat-card"><div class="stat-label">Total</div><div class="stat-value" id="extractedTotal">-</div></div>
-        </div>
-        <div class="found-box" id="targetsList"></div>
-        <div id="parseNotes" style="display:none; background:#fffbeb; border:1px solid #fcd34d; border-radius:6px; padding:12px; margin-top:12px; font-size:13px; color:#92400e;"></div>
-        <div id="parserChat" style="display:none; margin-top:16px; border-top:1px solid var(--border); padding-top:16px;">
-            <div style="font-size:13px; font-weight:600; color:var(--text-secondary); margin-bottom:8px;">Need help identifying targets:</div>
-            <div id="chatMessages" style="max-height:300px; overflow-y:auto; margin-bottom:12px;"></div>
-            <div id="chatInputRow" style="display:flex; gap:8px;">
-                <input type="text" id="chatInput" placeholder="Type a state, district, or name to clarify..." style="flex:1; font-size:13px;" onkeydown="if(event.key==='Enter')handleChatReply()">
-                <button class="btn btn-primary" onclick="handleChatReply()" style="white-space:nowrap;">Send</button>
-                <button class="btn btn-ghost" onclick="skipAllChat()" style="white-space:nowrap;">Skip All</button>
+        <div class="sheet">
+            <!-- Patch Table -->
+            <div class="card">
+                <div class="settings-row">
+                    <div class="field">
+                        <label for="patchesPerDay">Patches per day</label>
+                        <input type="number" id="patchesPerDay" value="30" min="0" onchange="calcTotal(true)">
+                    </div>
+                    <div class="field">
+                        <label for="campaignDays">Campaign days</label>
+                        <input type="number" id="campaignDays" value="2" min="0" onchange="calcTotal(true)">
+                    </div>
+                    <div class="settings-total"><b id="totalPatches">60</b> patches per office in total</div>
+                    <div class="settings-hint" id="settingsHint" hidden><span id="settingsHintText"></span> <button type="button" class="btn btn-small" id="settingsHintBtn" onclick="updateAllRows()"></button></div>
+                </div>
+                <div class="table-header">
+                    <div class="table-count">Patch table: <span id="count">0</span> <span id="countWord">entries</span><span class="table-sum" id="tableSum"></span><span id="vacancyInfo" style="margin-left:12px;color:#b45309;font-size:12px;font-weight:normal;"></span></div>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                        <button type="button" class="btn btn-accent btn-small" onclick="exportCSV()">Export CSV</button>
+                        <button type="button" class="btn btn-small" onclick="togglePartyColumn()">Party column</button>
+                        <button type="button" class="btn btn-danger btn-small" onclick="clearAll()">Clear table</button>
+                    </div>
+                </div>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>State</th>
+                                <th>CD/HD/SD</th>
+                                <th>Target</th>
+                                <th>First</th>
+                                <th>Last</th>
+                                <th>Title</th>
+                                <th>Pronunciation</th>
+                                <th>Phone</th>
+                                <th>Goal</th>
+                                <th>Total</th>
+                                <th></th>
+                            </tr>
+                        </thead>
+                        <tbody id="tbody">
+                            <tr><td colspan="11" class="empty-state">Nothing here yet. Paste an email in the conversation, or add a target by hand below.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
             </div>
-        </div>
-    </div>
 
-    <!-- Campaign Settings -->
-    <div class="card">
-        <div class="card-title collapsible-header" onclick="toggleSection(this)">
-            <span class="collapse-icon">▼</span> Campaign Settings
-        </div>
-        <div class="collapsible-body">
-            <div class="grid-3">
-                <div>
-                    <label>Patches Per Day</label>
-                    <input type="number" id="patchesPerDay" value="30" onchange="calcTotal()">
+            <!-- Manual Add -->
+            <div class="card collapsed">
+                <div class="card-title collapsible-header" onclick="toggleSection(this)">
+                    <span class="collapse-icon">▼</span> Add a target by hand
                 </div>
-                <div>
-                    <label>Campaign Days</label>
-                    <input type="number" id="campaignDays" value="2" onchange="calcTotal()">
-                </div>
-                <div>
-                    <div class="stat-card" style="height:100%;display:flex;flex-direction:column;justify-content:center;">
-                        <div class="stat-label">Total Patches</div>
-                        <div class="stat-value" id="totalPatches">60</div>
+                <div class="collapsible-body">
+                    <div class="manual-grid">
+                        <div><label for="manState">State</label><input type="text" id="manState" placeholder="PA" maxlength="2"></div>
+                        <div><label for="manDist">CD/HD/SD</label><input type="text" id="manDist" placeholder="11"></div>
+                        <div><label for="manTarget">Target</label><input type="text" id="manTarget" placeholder="CD11"></div>
+                        <div><label for="manFirst">First name</label><input type="text" id="manFirst" placeholder="John"></div>
+                        <div><label for="manLast">Last name</label><input type="text" id="manLast" placeholder="Doe"></div>
+                    </div>
+                    <div class="manual-grid">
+                        <div><label for="manTitle">Title</label><input type="text" id="manTitle" placeholder="Representative Doe"></div>
+                        <div><label for="manPronun">Pronunciation</label><input type="text" id="manPronun" placeholder="DOE"></div>
+                        <div><label for="manPhone">Phone</label><input type="text" id="manPhone" placeholder="(202) 555-0000"></div>
+                        <div><label for="manGoal">Goal</label><input type="number" id="manGoal" placeholder="30"></div>
+                        <div><label for="manTotal">Total</label><input type="number" id="manTotal" placeholder="60"></div>
+                    </div>
+                    <div class="form-msg" id="manualMsg" hidden></div>
+                    <div class="btn-row">
+                        <button type="button" class="btn btn-purple" onclick="addManual()">Add to the table</button>
                     </div>
                 </div>
             </div>
-        </div>
-    </div>
 
-    <!-- Manual Add -->
-    <div class="card">
-        <div class="card-title collapsible-header" onclick="toggleSection(this)">
-            <span class="collapse-icon">▼</span> Manually Add Target
-        </div>
-        <div class="collapsible-body">
-            <div style="display:grid;grid-template-columns:60px 60px 80px 1fr 1fr 1fr;gap:8px;">
-                <div><label>State</label><input type="text" id="manState" placeholder="PA" maxlength="2"></div>
-                <div><label>CD/HD/SD</label><input type="text" id="manDist" placeholder="11"></div>
-                <div><label>Target</label><input type="text" id="manTarget" placeholder="CD11"></div>
-                <div><label>First Name</label><input type="text" id="manFirst" placeholder="John"></div>
-                <div><label>Last Name</label><input type="text" id="manLast" placeholder="Doe"></div>
-                <div><label>Title</label><input type="text" id="manTitle" placeholder="Representative Doe"></div>
-            </div>
-            <div style="display:grid;grid-template-columns:1fr 1fr 80px 80px;gap:8px;margin-top:8px;">
-                <div><label>Pronunciation</label><input type="text" id="manPronun" placeholder="DOE"></div>
-                <div><label>Phone</label><input type="text" id="manPhone" placeholder="(202) 555-0000"></div>
-                <div><label>Goal</label><input type="number" id="manGoal" placeholder="30"></div>
-                <div><label>Total</label><input type="number" id="manTotal" placeholder="60"></div>
-            </div>
-            <div class="btn-row">
-                <button class="btn btn-purple" onclick="addManual()">Add Entry</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Load Full Chamber -->
-    <div class="card">
-        <div class="card-title collapsible-header" onclick="toggleSection(this)">
-            <span class="collapse-icon">▼</span> Load Full Delegation / Chamber
-        </div>
-        <div class="collapsible-body">
-            <p style="font-size:13px;color:var(--text-secondary);margin-bottom:12px;">Pull an entire state's federal delegation, state legislature, or everything at once.</p>
-            <div class="grid-3">
-                <div>
-                    <label>Level / State</label>
-                    <select id="chamberState" style="width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:6px;font-family:inherit;font-size:14px;background:#fafbfc;" onchange="updateChamberOptions()">
-                        <option value="">Select...</option>
-                    </select>
+            <!-- Load Full Chamber -->
+            <div class="card collapsed">
+                <div class="card-title collapsible-header" onclick="toggleSection(this)">
+                    <span class="collapse-icon">▼</span> Load a full delegation or chamber
                 </div>
-                <div>
-                    <label>Chamber</label>
-                    <select id="chamberType" style="width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:6px;font-family:inherit;font-size:14px;background:#fafbfc;">
-                        <option value="">Select chamber...</option>
-                    </select>
-                </div>
-                <div style="display:flex;align-items:flex-end;">
-                    <button class="btn btn-primary" onclick="loadChamber()" style="width:100%;">Load All Members</button>
+                <div class="collapsible-body">
+                    <p style="font-size:13px;color:var(--text-secondary);margin-bottom:12px;">Add a whole state's federal delegation, a state legislature, or all of Congress in one go.</p>
+                    <div class="grid-3">
+                        <div>
+                            <label for="chamberState">Level or state</label>
+                            <select id="chamberState" onchange="updateChamberOptions()">
+                                <option value="">Select...</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="chamberType">Chamber</label>
+                            <select id="chamberType">
+                                <option value="">Select chamber...</option>
+                            </select>
+                        </div>
+                        <div style="display:flex;align-items:flex-end;">
+                            <button type="button" class="btn btn-primary" onclick="loadChamber()" style="width:100%;">Load all members</button>
+                        </div>
+                    </div>
+                    <div class="form-msg" id="loadMsg" hidden></div>
                 </div>
             </div>
-        </div>
-    </div>
 
-    <!-- Patch Table -->
-    <div class="card">
-        <div class="table-header">
-            <div class="table-count">Patch Table — <span id="count">0</span> entries<span id="vacancyInfo" style="margin-left:12px;color:#b45309;font-size:12px;font-weight:normal;"></span></div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                <button class="btn btn-danger" onclick="clearAll()" style="font-size:12px;padding:6px 12px;">Clear All</button>
-                <button class="btn btn-accent" onclick="exportCSV()" style="font-size:12px;padding:6px 12px;">Export CSV</button>
-                <button class="btn" onclick="togglePartyColumn()" style="font-size:12px;padding:6px 12px;">Toggle Party</button>
+            <div class="footer-info">
+                <strong>Legislator data:</strong> <span id="dataStatus"></span><br>
+                <strong>Ways to write a target:</strong> "AK Murkowski", "CA-11", "NY-14 AOC", "MI-SH-74 Hope", "OK-SS-1", "WA HD-27", or just a last name.
             </div>
         </div>
-        <div class="table-wrap">
-            <table>
-                <thead>
-                    <tr>
-                        <th>State</th>
-                        <th>CD/HD/SD</th>
-                        <th>Target</th>
-                        <th>First</th>
-                        <th>Last</th>
-                        <th>Title</th>
-                        <th>Pronunciation</th>
-                        <th>Phone</th>
-                        <th>Goal</th>
-                        <th>Total</th>
-                        <th></th>
-                    </tr>
-                </thead>
-                <tbody id="tbody">
-                    <tr><td colspan="10" class="empty-state">No entries yet — parse an email or add manually</td></tr>
-                </tbody>
-            </table>
-        </div>
-    </div>
-
-    <div class="footer-info">
-        <strong>Legislator data:</strong> <span id="dataStatus"></span><br>
-        <strong>Formats recognized:</strong> "AK Murkowski" · "CA11" · "NY14 AOC" · "MI-SH-74 Hope" · "OK-SS-1" · last name search
     </div>
 </div>
+<div class="toast" id="toast" role="status" hidden onclick="document.getElementById('chatMessages').scrollIntoView({block: 'center'}); this.hidden = true;"></div>
 
 <script>
 let entries = [];
@@ -1804,10 +1888,21 @@ function toggleSection(el) {
     el.parentElement.classList.toggle('collapsed');
 }
 
-function calcTotal() {
+// The total in the settings row. fromBoxes: the boxes were changed by hand; if rows in the table have other
+// figures, a line under the boxes says so (they are only changed when the user asks).
+function calcTotal(fromBoxes) {
     const ppd = parseInt(document.getElementById('patchesPerDay').value) || 0;
     const days = parseInt(document.getElementById('campaignDays').value) || 0;
     document.getElementById('totalPatches').textContent = ppd * days;
+    const hint = document.getElementById('settingsHint');
+    if (!hint) return;
+    const off = (fromBoxes && entries.length) ? rowsOffSettings() : 0;
+    // (the button is not rebuilt: a click on its way to it would be lost)
+    if (off) {
+        document.getElementById('settingsHintText').textContent = `${off} ${plural(off, 'row')} in the table ${off === 1 ? 'keeps its' : 'keep their'} own goal and total.`;
+        document.getElementById('settingsHintBtn').textContent = `Set every row to ${getGoal()} and ${getTotal()}`;
+    }
+    hint.hidden = !off;
 }
 
 // ============================================================
@@ -1969,184 +2064,167 @@ function getSwitchboardNote(st) {
     return parts.join(' ');
 }
 
-function loadChamber() {
-    const st = document.getElementById('chamberState').value;
-    const chamber = document.getElementById('chamberType').value;
-    if (!st || !chamber) return alert('Please select a level/state and chamber');
+// State-specific notes about the phone numbers (letter districts, switchboards, district office phones)
+const STATE_PHONE_NOTES = {
+    'AK': 'Note: Alaska Senate uses LETTER districts (A through T), not numbers. Target codes in the table will show the letter district (e.g., "AK-SS-E" for District E).',
+    'VT': 'Note: Vermont uses the Statehouse switchboard (802-828-2228) for most House members. Some senators have individual district phones.',
+    'LA': 'Note: Louisiana numbers are DISTRICT OFFICE phones (local area codes), not Capitol/Baton Rouge lines. During session, use the switchboards: Senate (225) 342-6184 · House (225) 342-6945.',
+    'KY': 'Note: Kentucky does not publish individual member phone numbers. All members share the LRC main line (502) 564-8100. To leave a message, call the Legislative Message Line: 1-800-372-7181.',
+    'ME': 'Note: Maine does not publish individual member phone numbers. House Clerk: (207) 287-1400 · Senate Secretary: (207) 287-1540. Leave a message at 1-800-423-6900 (toll-free).',
+    'MT': 'Note: Montana is a citizen legislature. All members share the Capitol switchboard: (406) 444-4800. Ask to be connected to the specific legislator.',
+    'SD': 'Note: South Dakota is a citizen legislature. All members share the Capitol switchboard — House: (605) 773-3851 · Senate: (605) 773-3821.',
+    'UT': 'Note: Utah does not publish individual member phone numbers. All members share the Capitol switchboard — House: (801) 538-1029 · Senate: (801) 538-1035.',
+    'IA': 'Note: Iowa uses chamber switchboards for nearly all members — House: 515-281-3221 · Senate: 515-281-3371. A few leaders have direct lines.',
+    'DE': 'Note: Delaware phones are caucus office lines — Democratic: 302-744-4351 · Republican: 302-744-4171. Calls are routed to the member\'s office within the caucus. Senators have their own lines; two senators elected in November 2026 are listed with the Senate Democratic caucus line (302-744-4286) until theirs are published.',
+    'CT': 'Note: Connecticut phones are caucus office lines — House Dems: 860-240-8585 · House GOP: 860-240-8700 · Senate Dems: 860-240-8600 · Senate GOP: 860-240-8800. Some leaders have direct Capitol lines.',
+    'NH': 'Note: New Hampshire House is the largest US state legislative chamber (400 seats). About 38% of representatives use the House switchboard (603-271-3661); the rest have personal/district phones.',
+    'WV': 'Note: West Virginia Senate has 2 senators per district (17 districts). All members have direct phone numbers.', 'WY': 'Note: Wyoming is a citizen legislature. All House and Senate members have individual phone numbers.',
+    'ND': 'Note: North Dakota is a citizen legislature. Most members list personal or district phones. Some newer members use the Legislative Council switchboard: 701-328-2916.',
+    'MS': 'Note: Most Mississippi members have individual office phones. A few newer members (special election winners) use the Capitol switchboard: 601-359-3770.',
+    'AL': 'Note: Alabama members elected in November 2026 are listed with their chamber\'s main number until their direct lines are published — House: 334-261-0500 · Senate: 334-261-0800. Ask for the member\'s office.',
+    'HI': 'Note: Hawaii members elected in November 2026 are listed with the Clerk\'s Office of their chamber until their direct lines are published — House: 808-586-6400 · Senate: 808-586-6720. Ask for the member\'s office.',
+    'OK': 'Note: Oklahoma members elected in November 2026 are listed with their chamber\'s main number until their direct lines are published — House: (405) 521-2711 · Senate: (405) 524-0126. Ask for the member\'s office.',
+    'SC': 'Note: South Carolina members elected in November 2026 are listed with the Clerk\'s Office of their chamber until their direct lines are published — House: 803-734-2403 · Senate: 803-212-6200. Ask for the member\'s office.',
+    'IN': 'Note: Indiana members elected in November 2026 are listed with the number the legislature publishes for them, which for most is a caucus or chamber line — House Democrats: 800-382-9842 · Senate: 800-382-9467.',
+};
+
+// How a group is called, and how many seats it has ("Ohio State Senate", 33)
+function chamberLabel(st, chamber) {
+    const name = US_STATE_NAMES[st] || st;
+    return {'FED-SEN': 'US Senate', 'FED-HOUSE': 'US House', 'FED-BOTH': 'All of Congress', 'US-SEN': `${name}'s US senators`, 'US-HOUSE': `${name}'s US House members`, 'US-BOTH': `${name}'s members of Congress`, 'SH': `${name} State House`, 'SS': `${name} State Senate`, 'STATE-BOTH': `${name} legislature, both chambers`, 'ALL': `Everybody from ${name}`}[chamber] || chamber;
+}
+function chamberSize(st, chamber) {
+    const allHouse = Object.values(house).reduce((sum, arr) => sum + arr.length, 0);
+    if (chamber === 'FED-SEN') return 100;
+    if (chamber === 'FED-HOUSE') return allHouse;
+    if (chamber === 'FED-BOTH') return 100 + allHouse;
+    const sen = (senators[st] || []).length, rep = (house[st] || []).length;
+    const sh = (stateLeg[`${st}-SH`] || []).length, ss = (stateLeg[`${st}-SS`] || []).length;
+    return {'US-SEN': sen, 'US-HOUSE': rep, 'US-BOTH': sen + rep, 'SH': sh, 'SS': ss, 'STATE-BOTH': sh + ss, 'ALL': sen + rep + sh + ss}[chamber] || 0;
+}
+
+// Add a whole group to the table. With nothing given, the two boxes under the table say which group.
+// opts.party: only the members of that party ('D' or 'R').
+function loadChamber(stArg, chamberArg, opts) {
+    const fromBoxes = stArg === undefined;
+    const st = fromBoxes ? document.getElementById('chamberState').value : stArg;
+    const chamber = fromBoxes ? document.getElementById('chamberType').value : chamberArg;
+    const party = (opts && opts.party) || null;
+    const formMsg = document.getElementById('loadMsg');
+    if (formMsg) { formMsg.hidden = true; formMsg.textContent = ''; }
+    if (!st || !chamber) {
+        if (formMsg) { formMsg.textContent = 'Choose a level or state, then a chamber.'; formMsg.hidden = false; }
+        return;
+    }
 
     let count = 0;
     const labels = [];
     const vacancies = []; // Track skipped vacant seats
+    const noParty = [];   // with a party asked for: members with no party on file, who are left out
+    const before = entries.map(e => Object.assign({}, e));
+    const inTable = e => entries.some(x => x.first === e.first && x.last === e.last && x.phone === e.phone);
+    // one member into the table (unless already there, or not of the party asked for)
+    const put = entry => {
+        if (party) {
+            if (!entry.party) { noParty.push(`${entry.first} ${entry.last}`); return; }
+            if (entry.party !== party) return;
+        }
+        if (inTable(entry)) return;
+        entries.push(entry);
+        count++;
+    };
+    const senatorRow = (s, sen) => ({
+        state: s, target: `${s}Sn1`, first: sen.f, last: sen.l,
+        title: `Senator ${cleanLastName(sen.l)}`, phone: sen.p, pronunciation: '',
+        party: sen.party || '',
+        goal: getGoal(), total: getTotal()
+    });
+    const houseRows = s => {
+        const stReps = house[s] || [];
+        const cdPad = stReps.length > 0 ? (stReps.reduce((mx, r) => Math.max(mx, parseInt(r.d) || 0), 0) >= 100 ? 3 : 2) : 2;
+        stReps.forEach(rep => {
+            if (isVacant(rep)) { vacancies.push(`${s}-${rep.d}`); return; }
+            put({
+                state: s, target: `CD${String(rep.d).padStart(cdPad,'0')}`, distNum: rep.d,
+                first: rep.f, last: rep.l, title: getUSHouseTitle(s, rep.d, rep.l), phone: rep.p,
+                pronunciation: '', party: getParty(s, '', rep.d),
+                goal: getGoal(), total: getTotal()
+            });
+        });
+    };
 
-    // Federal-wide: load across ALL states
     if (st === 'FEDERAL') {
+        // Federal-wide: load across ALL states
         if (chamber === 'FED-SEN' || chamber === 'FED-BOTH') {
-            for (let s in senators) {
-                senators[s].forEach(sen => {
-                    const already = entries.find(e => e.first === sen.f && e.last === sen.l && e.phone === sen.p);
-                    if (!already) {
-                        entries.push({
-                            state: s, target: `${s}Sn1`, first: sen.f, last: sen.l,
-                            title: `Senator ${cleanLastName(sen.l)}`, phone: sen.p, pronunciation: '',
-                            party: sen.party || '',
-                            goal: getGoal(), total: getTotal()
-                        });
-                        count++;
-                    }
-                });
-            }
+            for (let s in senators) senators[s].forEach(sen => put(senatorRow(s, sen)));
             fixSenatorTargets();
             labels.push('US Senate');
         }
         if (chamber === 'FED-HOUSE' || chamber === 'FED-BOTH') {
-            for (let s in house) {
-                const stReps = house[s];
-                const cdPad = stReps.length > 0 ? (stReps.reduce((mx, r) => Math.max(mx, parseInt(r.d) || 0), 0) >= 100 ? 3 : 2) : 2;
-                stReps.forEach(rep => {
-                    if (isVacant(rep)) { vacancies.push(`${s}-${rep.d}`); return; }
-                    const already = entries.find(e => e.first === rep.f && e.last === rep.l && e.phone === rep.p);
-                    if (!already) {
-                        entries.push({
-                            state: s, target: `CD${String(rep.d).padStart(cdPad,'0')}`, distNum: rep.d,
-                            first: rep.f, last: rep.l, title: getUSHouseTitle(s, rep.d, rep.l), phone: rep.p,
-                            pronunciation: '', party: getParty(s, '', rep.d),
-                            goal: getGoal(), total: getTotal()
-                        });
-                        count++;
-                    }
-                });
-            }
+            for (let s in house) houseRows(s);
             labels.push('US House');
         }
         if (chamber === 'FED-BOTH') { labels.length = 0; labels.push('Full Congress'); }
-
-        if (count) {
-            render();
-            updateVacancyInfo(vacancies);
-            alert(`Added ${count} members (${labels.join(' + ')}).${congressCaution() ? '\n\n' + congressCaution() : ''}`);
-        } else {
-            alert('All members from this selection are already in the table.');
+    } else {
+        // Per-state: Load US Senators
+        if (chamber === 'US-SEN' || chamber === 'US-BOTH' || chamber === 'ALL') {
+            (senators[st] || []).forEach(sen => put(senatorRow(st, sen)));
+            if (chamber === 'US-SEN' || chamber === 'US-BOTH') labels.push('US Senate');
+            fixSenatorTargets();
         }
-        return;
-    }
-
-    // Per-state: Load US Senators
-    if (chamber === 'US-SEN' || chamber === 'US-BOTH' || chamber === 'ALL') {
-        const stSens = senators[st] || [];
-        stSens.forEach((sen, i) => {
-            const already = entries.find(e => e.first === sen.f && e.last === sen.l && e.phone === sen.p);
-            if (!already) {
-                entries.push({
-                    state: st, target: `${st}Sn1`, first: sen.f, last: sen.l,
-                    title: `Senator ${cleanLastName(sen.l)}`, phone: sen.p, pronunciation: '',
-                    party: sen.party || '',
-                    goal: getGoal(), total: getTotal()
-                });
-                count++;
-            }
-        });
-        if (chamber === 'US-SEN' || chamber === 'US-BOTH') labels.push('US Senate');
-        fixSenatorTargets();
-    }
-
-    // Per-state: Load US House
-    if (chamber === 'US-HOUSE' || chamber === 'US-BOTH' || chamber === 'ALL') {
-        const stReps = house[st] || [];
-        const cdPad = stReps.length > 0 ? (stReps.reduce((mx, r) => Math.max(mx, parseInt(r.d) || 0), 0) >= 100 ? 3 : 2) : 2;
-        stReps.forEach(rep => {
-            if (isVacant(rep)) { vacancies.push(`${st}-${rep.d}`); return; }
-            const already = entries.find(e => e.first === rep.f && e.last === rep.l && e.phone === rep.p);
-            if (!already) {
-                entries.push({
-                    state: st, target: `CD${String(rep.d).padStart(cdPad,'0')}`, distNum: rep.d,
-                    first: rep.f, last: rep.l, title: getUSHouseTitle(st, rep.d, rep.l), phone: rep.p,
-                    pronunciation: '', party: getParty(st, '', rep.d),
-                    goal: getGoal(), total: getTotal()
-                });
-                count++;
-            }
-        });
-        if (chamber === 'US-HOUSE' || chamber === 'US-BOTH') labels.push('US House');
-    }
-
-    // Per-state: Load state chambers
-    const stateChambers = [];
-    if (chamber === 'SH' || chamber === 'STATE-BOTH' || chamber === 'ALL') stateChambers.push('SH');
-    if (chamber === 'SS' || chamber === 'STATE-BOTH' || chamber === 'ALL') stateChambers.push('SS');
-
-    for (let ci = 0; ci < stateChambers.length; ci++) {
-        const ch = stateChambers[ci];
-        const key = `${st}-${ch}`;
-        if (!stateLeg[key]) continue;
-        const prefix = ch === 'SS' ? 'SD' : 'HD';
-        const members = stateLeg[key];
-        const maxDist = members.reduce((mx, l) => Math.max(mx, parseInt(l.d) || 0), 0);
-        const padLen = maxDist >= 100 ? 3 : 2;
-
-        for (let li = 0; li < members.length; li++) {
-            const leg = members[li];
-            if (isVacant(leg)) { vacancies.push(`${st} ${prefix}${padDist(leg.d, padLen)}`); continue; }
-            const paddedDist = padDist(leg.d, padLen);
-            let isDupe = false;
-            for (let ei = 0; ei < entries.length; ei++) {
-                if (entries[ei].first === leg.f && entries[ei].last === leg.l && entries[ei].phone === leg.p) { isDupe = true; break; }
-            }
-            if (!isDupe) {
+        // Per-state: Load US House
+        if (chamber === 'US-HOUSE' || chamber === 'US-BOTH' || chamber === 'ALL') {
+            houseRows(st);
+            if (chamber === 'US-HOUSE' || chamber === 'US-BOTH') labels.push('US House');
+        }
+        // Per-state: Load state chambers
+        const stateChambers = [];
+        if (chamber === 'SH' || chamber === 'STATE-BOTH' || chamber === 'ALL') stateChambers.push('SH');
+        if (chamber === 'SS' || chamber === 'STATE-BOTH' || chamber === 'ALL') stateChambers.push('SS');
+        for (let ci = 0; ci < stateChambers.length; ci++) {
+            const ch = stateChambers[ci];
+            const key = `${st}-${ch}`;
+            if (!stateLeg[key]) continue;
+            const prefix = ch === 'SS' ? 'SD' : 'HD';
+            const members = stateLeg[key];
+            const maxDist = members.reduce((mx, l) => Math.max(mx, parseInt(l.d) || 0), 0);
+            const padLen = maxDist >= 100 ? 3 : 2;
+            for (let li = 0; li < members.length; li++) {
+                const leg = members[li];
+                if (isVacant(leg)) { vacancies.push(`${st} ${prefix}${padDist(leg.d, padLen)}`); continue; }
                 const entry = {
-                    state: st, target: `${prefix}${paddedDist}`, distNum: leg.d, chamberType: ch,
+                    state: st, target: `${prefix}${padDist(leg.d, padLen)}`, distNum: leg.d, chamberType: ch,
                     first: leg.f, last: leg.l, title: getStateLegTitle(key, leg.d, leg.l, leg.pos),
                     phone: leg.p, pronunciation: '', goal: getGoal(), total: getTotal(),
                     party: getParty(st, ch, leg.d, leg.l)
                 };
                 if (leg.pos) entry.flop = leg.pos;
-                entries.push(entry);
-                count++;
+                put(entry);
             }
+            labels.push(ch === 'SH' ? 'State House' : 'State Senate');
         }
-        labels.push(ch === 'SH' ? 'State House' : 'State Senate');
+        if (chamber === 'US-BOTH') labels.length = 0, labels.push('all federal delegation');
+        if (chamber === 'STATE-BOTH') labels.length = 0, labels.push('both state chambers');
+        if (chamber === 'ALL') labels.length = 0, labels.push('all federal + state');
     }
 
-    if (chamber === 'US-BOTH') labels.length = 0, labels.push('all federal delegation');
-    if (chamber === 'STATE-BOTH') labels.length = 0, labels.push('both state chambers');
-    if (chamber === 'ALL') labels.length = 0, labels.push('all federal + state');
-
-    if (count) {
-        render();
-        updateVacancyInfo(vacancies);
-        // Auto-detect switchboard states: if all members in a chamber share the same phone, note it
-        const switchboardNote = getSwitchboardNote(st);
-        // State-specific notes (letter districts, district office phones, etc.)
-        const stateNotes = {
-            'AK': 'Note: Alaska Senate uses LETTER districts (A through T), not numbers. Target codes in the table will show the letter district (e.g., "AK-SS-E" for District E).',
-            'VT': 'Note: Vermont uses the Statehouse switchboard (802-828-2228) for most House members. Some senators have individual district phones.',
-            'LA': 'Note: Louisiana numbers are DISTRICT OFFICE phones (local area codes), not Capitol/Baton Rouge lines. During session, use the switchboards: Senate (225) 342-6184 · House (225) 342-6945.',
-            'KY': 'Note: Kentucky does not publish individual member phone numbers. All members share the LRC main line (502) 564-8100. To leave a message, call the Legislative Message Line: 1-800-372-7181.',
-            'ME': 'Note: Maine does not publish individual member phone numbers. House Clerk: (207) 287-1400 · Senate Secretary: (207) 287-1540. Leave a message at 1-800-423-6900 (toll-free).',
-            'MT': 'Note: Montana is a citizen legislature. All members share the Capitol switchboard: (406) 444-4800. Ask to be connected to the specific legislator.',
-            'SD': 'Note: South Dakota is a citizen legislature. All members share the Capitol switchboard — House: (605) 773-3851 · Senate: (605) 773-3821.',
-            'UT': 'Note: Utah does not publish individual member phone numbers. All members share the Capitol switchboard — House: (801) 538-1029 · Senate: (801) 538-1035.',
-            'IA': 'Note: Iowa uses chamber switchboards for nearly all members — House: 515-281-3221 · Senate: 515-281-3371. A few leaders have direct lines.',
-            'DE': 'Note: Delaware phones are caucus office lines — Democratic: 302-744-4351 · Republican: 302-744-4171. Calls are routed to the member\'s office within the caucus. Senators have their own lines; two senators elected in November 2026 are listed with the Senate Democratic caucus line (302-744-4286) until theirs are published.',
-            'CT': 'Note: Connecticut phones are caucus office lines — House Dems: 860-240-8585 · House GOP: 860-240-8700 · Senate Dems: 860-240-8600 · Senate GOP: 860-240-8800. Some leaders have direct Capitol lines.',
-            'NH': 'Note: New Hampshire House is the largest US state legislative chamber (400 seats). About 38% of representatives use the House switchboard (603-271-3661); the rest have personal/district phones.',
-            'WV': 'Note: West Virginia Senate has 2 senators per district (17 districts). All members have direct phone numbers.', 'WY': 'Note: Wyoming is a citizen legislature. All House and Senate members have individual phone numbers.',
-            'ND': 'Note: North Dakota is a citizen legislature. Most members list personal or district phones. Some newer members use the Legislative Council switchboard: 701-328-2916.',
-            'MS': 'Note: Most Mississippi members have individual office phones. A few newer members (special election winners) use the Capitol switchboard: 601-359-3770.',
-            'AL': 'Note: Alabama members elected in November 2026 are listed with their chamber\'s main number until their direct lines are published \u2014 House: 334-261-0500 \u00B7 Senate: 334-261-0800. Ask for the member\'s office.',
-            'HI': 'Note: Hawaii members elected in November 2026 are listed with the Clerk\'s Office of their chamber until their direct lines are published \u2014 House: 808-586-6400 \u00B7 Senate: 808-586-6720. Ask for the member\'s office.',
-            'OK': 'Note: Oklahoma members elected in November 2026 are listed with their chamber\'s main number until their direct lines are published \u2014 House: (405) 521-2711 \u00B7 Senate: (405) 524-0126. Ask for the member\'s office.',
-            'SC': 'Note: South Carolina members elected in November 2026 are listed with the Clerk\'s Office of their chamber until their direct lines are published \u2014 House: 803-734-2403 \u00B7 Senate: 803-212-6200. Ask for the member\'s office.',
-            'IN': 'Note: Indiana members elected in November 2026 are listed with the number the legislature publishes for them, which for most is a caucus or chamber line \u2014 House Democrats: 800-382-9842 \u00B7 Senate: 800-382-9467.',
-        };
-        const stateNote = stateNotes[st] || '';
-        const isState = chamber === 'SH' || chamber === 'SS' || chamber === 'STATE-BOTH' || chamber === 'ALL';
-        const isFederal = st === 'FEDERAL' || chamber === 'US-SEN' || chamber === 'US-HOUSE' || chamber === 'US-BOTH' || chamber === 'ALL';
-        const behind = [isState ? rosterCaution(st, chamber === 'SH' || chamber === 'SS' ? chamber : '') : '', isFederal ? congressCaution() : ''].filter(Boolean).join('\n\n');
-        const allNotes = [behind, switchboardNote, isState ? stateNote : ''].filter(Boolean).join('\n\n');
-        alert(`Added ${count} members from ${st} (${labels.join(' + ')}).${allNotes ? '\n\n' + allNotes : ''}`);
-    } else {
-        alert('All members from this selection are already in the table.');
+    const partyWord = party === 'R' ? 'Republican ' : (party === 'D' ? 'Democratic ' : '');
+    const left = noParty.length ? `<p>${noParty.length} ${plural(noParty.length, 'member has', 'members have')} no party in this tool's data and ${noParty.length === 1 ? 'was' : 'were'} left out: ${esc(noParty.slice(0, 12).join(', '))}${noParty.length > 12 ? ', and others' : ''}.</p>` : '';
+    if (!count) {
+        tell(`<p>${party ? `No ${partyWord}members were added from that group: they are already in the table, or there are none.` : 'All members from this selection are already in the table.'}</p>` + left);
+        return;
     }
+    saveUndo(`adding ${count} ${plural(count, 'member')} from ${st === 'FEDERAL' ? 'Congress' : st}`, before);
+    render();
+    if (!party) updateVacancyInfo(vacancies);
+    const isState = st !== 'FEDERAL' && (chamber === 'SH' || chamber === 'SS' || chamber === 'STATE-BOTH' || chamber === 'ALL');
+    const isFederal = st === 'FEDERAL' || chamber === 'US-SEN' || chamber === 'US-HOUSE' || chamber === 'US-BOTH' || chamber === 'ALL';
+    // What is behind in the data, then what to know about the phone numbers (a shared switchboard, a state's own note)
+    const notes = [isState ? rosterCaution(st, chamber === 'SH' || chamber === 'SS' ? chamber : '') : '', isFederal ? congressCaution() : '',
+        isState ? getSwitchboardNote(st) : '', isState ? (STATE_PHONE_NOTES[st] || '') : ''].filter(Boolean);
+    if (isState) phoneNotesSaid.add(st);
+    const head = st === 'FEDERAL' ? `Added ${count} ${partyWord}${plural(count, 'member')} (${labels.join(' + ')}).` : `Added ${count} ${partyWord}${plural(count, 'member')} from ${st} (${labels.join(' + ')}).`;
+    tell(`<p>✓ ${esc(head)} ${esc(tableSummary())}</p>` + notes.map(n => `<p>${esc(n)}</p>`).join('') + left + btnRow(actBtn('Export CSV', () => exportCSV(), 'primary') + undoButton()), 'resolved');
 }
 
 // Initialize chamber dropdown on load
@@ -2190,441 +2268,948 @@ function getParty(st, chamberType, dist, lastName) {
 // EMAIL PARSER — Context-aware matching
 // ============================================================
 
-// Two-letter state codes. Shared by the email reader and the "Adjust targets" box (which used a list that
-// only existed inside the email reader, so typing "AL Daniels" there stopped with an error).
+// Two-letter state codes. Shared by the email reader and the conversation.
 const stateAbbrevs = new Set(Object.keys(senators));
 
-// Escape text before it goes into the page (typed replies, values edited in the table)
+// ============================================================
+// THE CONVERSATION
+// ============================================================
+// Everything the page reads, asks and does is said in the conversation: what it found in an email, what it is not
+// sure about, what went into the table. There are no pop-up boxes any more (they do not open when the page is
+// shown inside another page). Reading itself is done by extractTargets and findCampaignSettings further down:
+// nothing in this section changes how an email is read.
+
+// Escape text before it goes into the page (typed messages, values edited in the table)
 function esc(s) {
     return String(s === undefined || s === null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
+const plural = (n, one, many) => n === 1 ? one : (many || one + 's');
+const samePerson = (a, b) => a.first === b.first && a.last === b.last && a.phone === b.phone;
 
-// Grey out the buttons of every question asked so far, so an old button cannot answer a later question
-function disableChatButtons() {
-    document.querySelectorAll('#chatMessages .chat-msg.system button').forEach(b => { b.disabled = true; b.style.opacity = '0.5'; });
+let pendingAmbiguous = [];     // questions about the last thing read that have not been asked yet
+let chatCurrentItem = null;    // the question being asked
+let parseNotes = [];           // what the reader could not place in the last thing read
+let resolvedEntries = [];      // the people found in the last thing read
+let questionSeq = 0;           // every question gets a number, so the buttons of an old one cannot answer a new one
+let questionsAsked = 0, questionsTotal = 0;
+let undoState = null;          // the table and the list as they were before the last change: {label, entries, pending}
+let cautionsSaid = new Set();  // "this state's list is not current": said once for each thing read
+const phoneNotesSaid = new Set();   // "this state shares one switchboard": said once
+let lastError = null;          // the last thing that went wrong while reading a message (for the tests)
+let yesNo = null;              // a yes-or-no question just asked: what "yes" and "no" do (see askYesNo)
+
+// The targets that have been read and are waiting to go into the table
+function pendingList() { return window._pendingConfirmTargets || (window._pendingConfirmTargets = []); }
+
+// ---- Messages
+function chatLog() { return document.getElementById('chatMessages'); }
+// Switch buttons off: all of one message, or every live button of one kind in the conversation
+function buttonsOff(where, selector) {
+    (where || chatLog()).querySelectorAll((selector || 'button') + ':not(.more-btn):not(:disabled)').forEach(b => { b.disabled = true; });
+}
+function addMsg(kind, html) {
+    const log = chatLog();
+    const el = document.createElement('div');
+    el.className = 'chat-msg ' + kind;
+    el.innerHTML = html;
+    log.appendChild(el);
+    log.scrollTop = log.scrollHeight;
+    return el;
+}
+const say = html => addMsg('system', html);
+const sayDone = html => addMsg('resolved', html);
+function sayUser(text) {
+    const lines = text.split('\n');
+    if (lines.length <= 10 && text.length <= 700) return addMsg('user', esc(text));
+    const head = lines.slice(0, 6).join('\n').slice(0, 480);
+    return addMsg('user', `<span class="short">${esc(head)}…</span><span class="full" hidden>${esc(text)}</span><button type="button" class="more-btn" onclick="toggleWholeMessage(this)">Show all ${lines.length} lines</button>`);
+}
+function toggleWholeMessage(btn) {
+    const msg = btn.parentElement, full = msg.querySelector('.full'), short = msg.querySelector('.short');
+    const open = full.hidden;
+    full.hidden = !open; short.hidden = open;
+    btn.textContent = open ? 'Show less' : `Show all ${full.textContent.split('\n').length} lines`;
+}
+// A message about something done outside the conversation (the table buttons, the forms under it). When the
+// conversation is not on screen, a short notice at the bottom of the window says it too.
+function tell(html, kind) {
+    const el = addMsg(kind || 'system', html);
+    const r = chatLog().getBoundingClientRect();
+    if (r.bottom < 60 || r.top > (window.innerHeight || 0) - 60) showToast(el.textContent);
+    return el;
+}
+let toastTimer = null;
+function showToast(text) {
+    const t = document.getElementById('toast');
+    if (!t) return;
+    const s = String(text).replace(/\s+/g, ' ').trim();
+    t.textContent = s.length > 150 ? s.slice(0, 147) + '…' : s;
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { t.hidden = true; }, 6000);
 }
 
-// Chat-based disambiguation for ambiguous parser results
-let pendingAmbiguous = [];
-let parseNotes = [];   // lines the reader could not place in the last email (shown under the list of targets)
-let resolvedEntries = [];
-let chatCurrentItem = null;
+// Buttons inside messages: each one runs a function kept here. A message's buttons work once: using one switches
+// off the others in that message (solo: only itself, for a row of separate "Add ..." buttons).
+const chatActions = [];
+function actBtn(label, fn, cls, solo) {
+    const id = chatActions.push(fn) - 1;
+    return `<button type="button"${cls ? ` class="${cls}"` : ''}${solo ? ' data-solo="1"' : ''} onclick="chatAct(${id}, this)">${label}</button>`;
+}
+function chatAct(id, btn) {
+    const fn = chatActions[id];
+    if (!fn) return;
+    if (btn) { if (btn.getAttribute('data-solo')) btn.disabled = true; else buttonsOff(btn.closest('.chat-msg')); }
+    try { fn(); } catch (e) { lastError = String(e && e.stack || e); say('<p>That did not work. Nothing was changed.</p>'); if (window.console) console.error(e); }
+}
+const btnRow = html => `<div class="chat-quick-btns">${html}</div>`;
 
-function showParserChat() {
-    const chatEl = document.getElementById('parserChat');
-    const msgsEl = document.getElementById('chatMessages');
-    if (!pendingAmbiguous.length) {
-        if (chatCurrentItem) return; // still processing
-        finalizeParse(resolvedEntries);
-        return;
-    }
-    chatEl.style.display = '';
-    chatCurrentItem = pendingAmbiguous.shift();
-    const candidates = chatCurrentItem.candidates;
-    const context = chatCurrentItem.context;
-    
-    // Build the chat message
-    let msgHTML = `<div class="chat-msg system">`;
-    if (chatCurrentItem.former) {
-        // a name that belongs to somebody who left: say so, and offer the member who holds the seat now
-        msgHTML += `${esc(chatCurrentItem.former)} ${candidates.length === 1 ? `Add ${esc(candidates[0].first)} ${esc(candidates[0].last)} instead?` : 'Who should be added?'}`;
-        msgHTML += `<div class="chat-quick-btns">`;
-        candidates.forEach((c, i) => {
-            msgHTML += `<button onclick="chatPickCandidate(${i})">${c.first} ${c.last} — ${c.level}</button>`;
-        });
-        msgHTML += `<button onclick="chatPickCandidate(-1)" style="color:var(--text-secondary);">Skip</button>`;
-        msgHTML += `</div>`;
-    } else if (candidates.length <= 5) {
-        // Small set — show quick-pick buttons
-        msgHTML += `I found ${candidates.length} possible matches for "<strong>${esc(context)}</strong>". Which one?`;
-        msgHTML += `<div class="chat-quick-btns">`;
-        candidates.forEach((c, i) => {
-            msgHTML += `<button onclick="chatPickCandidate(${i})">${c.first} ${c.last} — ${c.level}</button>`;
-        });
-        msgHTML += `<button onclick="chatPickCandidate(-1)" style="color:var(--text-secondary);">Skip</button>`;
-        msgHTML += `</div>`;
-    } else {
-        // Large set — need state/district to narrow
-        const states = [...new Set(candidates.map(c => c.state))];
-        msgHTML += `"<strong>${esc(context)}</strong>" matches ${candidates.length} people across ${states.length} states. `;
-        msgHTML += `Which state? (or type a district like "HD-86")`;
-        msgHTML += `<div class="chat-quick-btns">`;
-        states.slice(0, 12).forEach(st => {
-            msgHTML += `<button onclick="chatNarrowByState('${st}')">${st}</button>`;
-        });
-        if (states.length > 12) msgHTML += `<button disabled>+${states.length - 12} more</button>`;
-        msgHTML += `<button onclick="chatPickCandidate(-1)" style="color:var(--text-secondary);">Skip</button>`;
-        msgHTML += `</div>`;
-    }
-    msgHTML += `</div>`;
-    msgsEl.innerHTML += msgHTML;
-    msgsEl.scrollTop = msgsEl.scrollHeight;
+// ---- How a person is written
+// "US Senate, ME" / "US House, TX-15" / "TX State House, district 107"
+function whereOf(t) {
+    if (!t.level) return [t.title, t.state].filter(Boolean).join(', ');
+    if (t.level === 'US Senate') return 'US Senate, ' + t.state;
+    const h = t.level.match(/^US House ([A-Z]{2})(.+)$/);
+    if (h) return `US House, ${h[1]}-${h[2]}`;
+    return t.level.replace(/ D-/, ', district ');
+}
+const personName = t => `${esc(t.first)} ${esc(t.last)}`;
+const personLine = (t, mark) => `<div class="who"><b>${mark || ''}${personName(t)}</b><span>${esc(whereOf(t))}</span><span class="tel">${esc(t.phone)}</span></div>`;
+const namesList = list => list.map(personName).join(', ');
+function peopleList(list) {
+    const max = 12;
+    return `<div class="people">${list.slice(0, max).map(t => personLine(t)).join('')}</div>` + (list.length > max ? `<p class="muted">and ${list.length - max} more. The whole list is above the message box.</p>` : '');
+}
+function notesBox(notes) {
+    return notes.length ? `<div class="notes"><b>Please check:</b>${notes.map(n => `<div>${esc(n)}</div>`).join('')}</div>` : '';
 }
 
-function chatPickCandidate(idx) {
-    const msgsEl = document.getElementById('chatMessages');
-    if (idx >= 0 && chatCurrentItem) {
-        const c = chatCurrentItem.candidates[idx];
-        resolvedEntries.push(c);
-        msgsEl.innerHTML += `<div class="chat-msg resolved">✓ Selected ${c.first} ${c.last} (${c.state}) — ${c.title}</div>`;
-        // Also update the targetsList
-        document.getElementById('targetsList').innerHTML += `<div class="item">✓ ${c.first} ${c.last} (${c.state}) — ${c.title} — ${c.phone}</div>`;
-    } else {
-        msgsEl.innerHTML += `<div class="chat-msg user">Skipped</div>`;
+// ---- What the page says first
+function dataFreshnessLine() {
+    const today = todayISO();
+    let behind = Object.keys(SEATED_NOT_ON_FILE).filter(st => today >= SEATED_NOT_ON_FILE[st]);
+    if (today >= '2027-01-01') behind = behind.concat(JANUARY_NOT_ON_FILE);
+    behind.sort();
+    const congress = today >= NEW_CONGRESS_NOT_ON_FILE;
+    let s = `My list of legislators was last updated on ${longDate(DATA_REFRESHED)}.`;
+    if (behind.length || congress) {
+        const where = (behind.length > 8 ? behind.length + ' states' : behind.join(', ')) + (congress ? (behind.length ? ' and ' : '') + 'Congress' : '');
+        s += ` The members elected in November 2026 are not in it yet for ${where}. I say so whenever one of them comes up.`;
     }
-    disableChatButtons();
-    chatCurrentItem = null;
-    showParserChat();
+    return s;
+}
+function welcome() {
+    say(`<p>Paste the client's email here, or type who to call. I read the targets and the call settings, ask about anything that is not clear, and build the patch table.</p>` +
+        `<p class="muted">You can also type a change, such as "remove Collins", "add AL Daniels" or "40 patches, 3 days", or ask "who is NY-14?". Type "help" for the rest.</p>` +
+        `<p class="muted">${esc(dataFreshnessLine())}</p>`);
+}
+// force: the targets waiting on the list go too (asked first when there are any)
+function startOver(force) {
+    const waiting = pendingList().length;
+    if (waiting && !force) {
+        askYesNo(`<p>${waiting} ${plural(waiting, 'target is', 'targets are')} waiting on the list and would be dropped. Start over anyway?</p>`, 'Yes, start over', () => startOver(true), 'No, keep going', () => addMsg('system muted', 'Nothing was changed.'));
+        return;
+    }
+    chatLog().innerHTML = '';
+    yesNo = null;
+    pendingAmbiguous = []; chatCurrentItem = null; parseNotes = []; questionsAsked = 0; questionsTotal = 0;
+    window._pendingConfirmTargets = [];
+    renderPendingTargets();
+    welcome();
+    if (entries.length) say(`<p class="muted">The table keeps its ${entries.length} ${plural(entries.length, 'row')}.</p>` + btnRow(actBtn('Clear the table too', () => clearAll())));
+    const box = document.getElementById('emailInput');
+    if (box) { box.value = ''; sizeComposer(); }
 }
 
-function chatNarrowByState(st) {
-    if (!chatCurrentItem) return;
-    const msgsEl = document.getElementById('chatMessages');
-    msgsEl.innerHTML += `<div class="chat-msg user">${st}</div>`;
-    
-    // Filter candidates to this state
-    const filtered = chatCurrentItem.candidates.filter(c => c.state === st);
-    if (filtered.length === 0) {
-        msgsEl.innerHTML += `<div class="chat-msg system">No matches in ${st}. Try another state.</div>`;
-        return;
-    }
-    if (filtered.length === 1 || chatCurrentItem.addAll) {
-        // Auto-add (for a district code written without its state: every member of that district in the state picked)
-        filtered.forEach(c => {
-            resolvedEntries.push(c);
-            msgsEl.innerHTML += `<div class="chat-msg resolved">✓ Selected ${c.first} ${c.last} (${c.state}) — ${c.title}</div>`;
-            document.getElementById('targetsList').innerHTML += `<div class="item">✓ ${c.first} ${c.last} (${c.state}) — ${c.title} — ${c.phone}</div>`;
-        });
-        disableChatButtons();
-        chatCurrentItem = null;
-        showParserChat();
-        return;
-    }
-    // Still ambiguous within state — show pick buttons (old buttons off first)
-    disableChatButtons();
-    
-    chatCurrentItem.candidates = filtered;
-    let msgHTML = `<div class="chat-msg system">${filtered.length} matches in ${st}:`;
-    msgHTML += `<div class="chat-quick-btns">`;
-    filtered.forEach((c, i) => {
-        msgHTML += `<button onclick="chatPickCandidate(${i})">${c.first} ${c.last} — ${c.level}</button>`;
+// ---- The message box
+function sizeComposer() {
+    const box = document.getElementById('emailInput');
+    if (!box) return;
+    box.style.height = 'auto';
+    box.style.height = Math.min(220, Math.max(44, box.scrollHeight + 2)) + 'px';
+}
+function initComposer() {
+    const box = document.getElementById('emailInput');
+    if (!box) return;
+    const touch = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    // Enter sends (on a phone or tablet Enter starts a new line, and the Send button sends)
+    box.addEventListener('keydown', ev => {
+        if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && !touch) { ev.preventDefault(); sendMessage(); }
     });
-    msgHTML += `<button onclick="chatPickCandidate(-1)" style="color:var(--text-secondary);">Skip</button>`;
-    msgHTML += `</div></div>`;
-    msgsEl.innerHTML += msgHTML;
-    msgsEl.scrollTop = msgsEl.scrollHeight;
+    box.addEventListener('input', sizeComposer);
+    sizeComposer();
+}
+function sendMessage() {
+    const box = document.getElementById('emailInput');
+    const text = box.value.replace(/\s+$/, '');
+    if (!text.trim()) return;
+    box.value = '';
+    sizeComposer();
+    // (with a keyboard, the cursor goes back to the box; on a phone that would bring the keyboard up again)
+    if (!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches)) box.focus();
+    sayUser(text);
+    try { routeMessage(text); }
+    catch (e) {
+        lastError = String(e && e.stack || e);
+        say('<p>Something went wrong while reading that, and nothing was changed. Try it again, or send it in smaller pieces.</p>');
+        if (window.console) console.error(e);
+    }
 }
 
-function handleChatReply() {
-    const input = document.getElementById('chatInput');
-    const text = input.value.trim();
-    if (!text || !chatCurrentItem) return;
-    input.value = '';
-    
-    const msgsEl = document.getElementById('chatMessages');
-    msgsEl.innerHTML += `<div class="chat-msg user">${esc(text)}</div>`;
-    
-    // Try to interpret the reply
-    const stateMatch = text.match(/^([A-Z]{2})$/i);
-    const distMatch = text.match(/(?:HD|SD|CD)[-\s]?(\d{1,3}[A-Za-z]?)/i);
-    
-    if (stateMatch) {
-        chatNarrowByState(stateMatch[1].toUpperCase());
-        return;
+// Where a message goes: the answer to an open question, a change, or something to read
+function routeMessage(text) {
+    const t = text.trim();
+    const oneLine = t.indexOf('\n') === -1;
+    const short = oneLine && t.length <= 140;
+    if (short) {
+        // "remove Collins and add Tillis", "add Tillis, then drop Collins": each part is carried out on its own
+        const parts = t.split(/\s*(?:[,;]|\band\b|\bthen\b|\bbut\b)\s*(?:and\s+|then\s+)?(?=(?:please\s+)?(?:also\s+)?(?:add|include|remove|drop|delete|take\s+out|take\s+off)\b)/i).map(x => x.trim()).filter(Boolean);
+        if (parts.length > 1 && parts.some(x => /^(?:please\s+)?(?:remove|drop|delete|take\s+out|take\s+off)\b/i.test(x))) { parts.forEach(x => routeMessage(x)); return; }
+        // "replace Collins with Tillis", "Golden instead of Collins": one comes off, the other goes on
+        let m = t.match(/^(?:please\s+)?(?:replace|swap)\s+(.+?)\s+(?:with|for)\s+(.+)$/i);
+        if (m) { routeMessage('remove ' + m[1]); routeMessage('add ' + m[2]); return; }
+        m = t.match(/^(?:please\s+)?(?:add\s+|use\s+|make\s+it\s+)?(.+?)\s+instead\s+of\s+(.+)$/i);
+        if (m) { routeMessage('add ' + m[1]); routeMessage('remove ' + m[2]); return; }
     }
-    
-    if (distMatch) {
-        // Filter by district
-        const dist = distMatch[1];
-        const filtered = chatCurrentItem.candidates.filter(c => 
-            c.distNum && c.distNum.toString() === dist
-        );
-        if (filtered.length === 1) {
-            const c = filtered[0];
-            resolvedEntries.push(c);
-            msgsEl.innerHTML += `<div class="chat-msg resolved">✓ Selected ${c.first} ${c.last} (${c.state}) — ${c.title}</div>`;
-            document.getElementById('targetsList').innerHTML += `<div class="item">✓ ${c.first} ${c.last} (${c.state}) — ${c.title} — ${c.phone}</div>`;
-            disableChatButtons();
-            chatCurrentItem = null;
-            showParserChat();
+    if (chatCurrentItem && short) {
+        if (handleChatReply(t)) return;
+        // Not an answer. A change ("remove Tillis") is carried out and the question is asked again;
+        if (runCommand(t, true)) { if (chatCurrentItem) showQuestion(chatCurrentItem, true); return; }
+        // so is a new name ("Sen. Tillis too").
+        const open = chatCurrentItem, waiting = pendingAmbiguous;
+        const extra = extractTargets(t, typedOpts());
+        const place = p => p._at === undefined ? Infinity : p._at;
+        const others = extra.found.filter(p => !open.candidates.some(c => samePerson(c, p))).sort((a, b) => place(a) - place(b));
+        const asks = extra.ambiguous.filter(a => a.sig !== open.sig && !waiting.some(w => w.sig === a.sig));
+        if (others.length || asks.length) {
+            asks.forEach(a => waiting.push(a));
+            questionsTotal += asks.length;
+            if (others.length) sayDone(others.map(p => addToList(p)).join(''));
+            if (asks.length) addMsg('system muted', `I will ask about ${asks.map(a => esc(a.context)).join(', ')} after this one.`);
+            renderPendingTargets();
+            showQuestion(open, true);
             return;
         }
-        if (filtered.length > 1) {
-            disableChatButtons();
-            chatCurrentItem.candidates = filtered;
-            let msgHTML = `<div class="chat-msg system">${filtered.length} matches for district ${dist}:`;
-            msgHTML += `<div class="chat-quick-btns">`;
-            filtered.forEach((c, i) => {
-                msgHTML += `<button onclick="chatPickCandidate(${i})">${c.first} ${c.last} (${c.state})</button>`;
-            });
-            msgHTML += `<button onclick="chatPickCandidate(-1)" style="color:var(--text-secondary);">Skip</button>`;
-            msgHTML += `</div></div>`;
-            msgsEl.innerHTML += msgHTML;
-            msgsEl.scrollTop = msgsEl.scrollHeight;
-            return;
-        }
-    }
-    
-    // Try as a name to filter candidates
-    const nameFiltered = chatCurrentItem.candidates.filter(c =>
-        c.last.toLowerCase().includes(text.toLowerCase()) ||
-        c.first.toLowerCase().includes(text.toLowerCase()) ||
-        c.state.toLowerCase() === text.toLowerCase()
-    );
-    if (nameFiltered.length === 1) {
-        const c = nameFiltered[0];
-        resolvedEntries.push(c);
-        msgsEl.innerHTML += `<div class="chat-msg resolved">✓ Selected ${c.first} ${c.last} (${c.state}) — ${c.title}</div>`;
-        document.getElementById('targetsList').innerHTML += `<div class="item">✓ ${c.first} ${c.last} (${c.state}) — ${c.title} — ${c.phone}</div>`;
-        disableChatButtons();
-        chatCurrentItem = null;
-        showParserChat();
+        const tried = narrowCandidates(open.candidates, t);
+        say(tried && !tried.list.length ? `<p>None of them fits "${esc(t)}". Pick one of the choices, or type "skip".</p>`
+            : `<p>I could not read "${esc(t)}" as an answer. Pick one of the choices, type a state, a first name or a district, or type "skip".</p>`);
+        showQuestion(open, true);
         return;
     }
-    if (nameFiltered.length > 1 && nameFiltered.length < chatCurrentItem.candidates.length) {
-        disableChatButtons();
-        chatCurrentItem.candidates = nameFiltered;
-        let msgHTML = `<div class="chat-msg system">Narrowed to ${nameFiltered.length}:`;
-        msgHTML += `<div class="chat-quick-btns">`;
-        nameFiltered.forEach((c, i) => {
-            msgHTML += `<button onclick="chatPickCandidate(${i})">${c.first} ${c.last} (${c.state}) — ${c.level}</button>`;
-        });
-        msgHTML += `<button onclick="chatPickCandidate(-1)" style="color:var(--text-secondary);">Skip</button>`;
-        msgHTML += `</div></div>`;
-        msgsEl.innerHTML += msgHTML;
-        msgsEl.scrollTop = msgsEl.scrollHeight;
-        return;
-    }
-    
-    msgsEl.innerHTML += `<div class="chat-msg system">Couldn't narrow it down with "${esc(text)}". Try a 2-letter state code (e.g., AL), a district (e.g., HD-86), or a name.</div>`;
-    msgsEl.scrollTop = msgsEl.scrollHeight;
+    if (short && runCommand(t, false)) return;
+    readMessage(text, short);
+}
+function typedOpts() {
+    const opts = {typed: true};
+    if (pendingList().some(p => !!p.chamberType) || entries.some(e => !!e.chamberType)) opts.stateLevel = true;
+    return opts;
 }
 
-function skipAllChat() {
-    pendingAmbiguous = [];
+// Words that show a short message is a sentence, not a name ("not sure about this")
+const SENTENCE_WORDS = new Set(('not sure about this that these those on the a an is are was were be please can could you we i it what how when why who do does did will would should have has had need want no yes ok okay to for of in at with and or but so just now later then there here any some all my our your their rush up set get got make let lets thanks thank hello hi hey see know think like good great fine more less too also very really again still yet if as by from out off over back new old usual same other list lists targets target calls call patches patch email emails').split(' '));
+
+// ---- Reading an email or a line of targets
+// (with no text given, the message box is read as an email: that is what the tests do)
+function parseEmail(textArg) {
+    const fromBox = textArg === undefined;
+    const text = fromBox ? document.getElementById('emailInput').value : textArg;
+    if (!text || !text.trim()) { say('<p>Paste the client\'s email, or type a name or a district.</p>'); return; }
+    readMessage(text, false, fromBox);
+}
+function readMessage(textIn, typed, fromBox) {
+    let text = textIn;
+    // The tool's own table pasted back in (the CSV export, or cells copied from a spreadsheet)
+    const table = prepareTableText(text);
+    if (table.rewritten) { text = table.text; if (fromBox) document.getElementById('emailInput').value = text; }
+
+    leaveOpenQuestions();
+    dropYesNo();
+    const settings = findCampaignSettings(text);
+    const changed = applySettings(settings);
+    const parsed = typed ? extractTargets(text, typedOpts()) : extractTargets(text);
+    parseNotes = parsed.notes;
+    window._parseNotesForTest = parsed.notes;
+    window._resolvedForTest = parsed.found;
+    resolvedEntries = parsed.found;
+    pendingAmbiguous = parsed.ambiguous;
     chatCurrentItem = null;
-    const chatEl = document.getElementById('parserChat');
-    chatEl.style.display = 'none';
-    finalizeParse(resolvedEntries);
+    questionsAsked = 0; questionsTotal = pendingAmbiguous.length;
+    cautionsSaid = new Set();
+
+    // Each person once: new on the list, on it already, or in the table already. In the order the email names
+    // them (the reader finds district codes first, then names), so the list can be checked against the email.
+    const pending = pendingList(), fresh = [], listed = [], inTable = [];
+    const place = t => t._at === undefined ? Infinity : t._at;
+    parsed.found.slice().sort((a, b) => place(a) - place(b)).forEach(t => {
+        if (entries.some(e => samePerson(e, t))) inTable.push(t);
+        else if (pending.some(p => samePerson(p, t))) listed.push(t);
+        else { pending.push(t); fresh.push(t); }
+    });
+
+    const anything = parsed.found.length || parsed.ambiguous.length;
+    const noMatch = parsed.notes.some(n => /^No match for /.test(n));
+    const q = pendingAmbiguous.length;
+    const parts = [];
+    if (table.rewritten) parts.push('<p>That is a patch table pasted back in. I read its rows as targets.</p>');
+    const totalNote = totalCaution(settings);
+    if (settings.patches || settings.days || (!typed && anything)) parts.push(settingsLine(settings) + totalAlsoLine(settings) + notesBox(totalNote));
+    // an email gets the list it was read as; a typed line gets a tick for each person it added
+    if (fresh.length) parts.push(typed ? fresh.map(t => personLine(t, '✓ ')).join('')
+        : `<p><b>${fresh.length} ${plural(fresh.length, 'target')} found${pending.length > fresh.length ? ' and added to the list' : ''}:</b></p>` + peopleList(fresh));
+    if (listed.length) parts.push(`<p class="muted">Already on the list: ${namesList(listed)}.</p>`);
+    if (inTable.length) parts.push(`<p class="muted">Already in the table: ${namesList(inTable)}.</p>`);
+    parts.push(notesBox(parsed.notes.concat(cautionsFor(parsed.found))));
+    const phones = phoneNotesFor(fresh);
+    if (phones.length) parts.push(`<p class="muted">${phones.map(esc).join('<br>')}</p>`);
+    if (changed) parts.push(rowUpdateOffer());
+    if (noMatch) parts.push(webOffer(null, parsed.notes));
+    if (!anything) {
+        // a few words that read like a name or a district, or a sentence
+        const words = text.trim().toLowerCase().replace(/[^a-z0-9'\s-]/g, ' ').split(/\s+/).filter(Boolean);
+        const nameLike = typed && words.length <= 4 && !words.some(w => SENTENCE_WORDS.has(w));
+        if (settings.patches || settings.days) parts.push('<p>I found no targets in that message.</p>');
+        else if (parsed.notes.length) parts.push(noMatch ? '<p class="muted">Try the last name with its state ("AL Daniels") or the district ("AL HD-86", "OH-13").</p>' : '');
+        else parts.push(nameLike ? `<p>I have nobody on file for "${esc(text.trim())}". Try the last name with its state ("AL Daniels") or the district ("AL HD-86", "OH-13").</p>` + webOffer(text.trim())
+            : `<p>I found no targets in that. ${typed ? 'Type a name or a district, paste the client\'s email, or type "help".' : 'If the email names them in an unusual way, type them one to a line, for example "Sen. Collins" or "OH-13".'}</p>`);
+    }
+    if (q && !(typed && q === 1)) parts.push(`<p>${q === 1 ? 'One name needs' : q + ' names need'} your answer.</p>`);
+    else if (!q && !typed && pending.length && anything) parts.push(readyLine());
+    const html = parts.filter(Boolean).join('');
+    if (html) addMsg(typed && fresh.length && !parsed.notes.length && !totalNote.length && !q ? 'resolved' : 'system', html);
+    renderPendingTargets();
+    if (q) askNext();
+}
+// The line about the call settings in the reply to an email
+function settingsLine(s) {
+    const ppd = getGoal(), days = getDays();
+    const now = `${ppd} ${plural(ppd, 'patch', 'patches')} per office per day for ${days} ${plural(days, 'day')}, ${ppd * days} per office in total`;
+    if (s.patches && s.days) return `<p>Call settings: ${now}.</p>`;
+    if (s.patches) return `<p>Call settings: ${now}. The message gives no number of days, so that stays at ${days}.</p>`;
+    if (s.days) return `<p>Call settings: ${now}. The message gives no number of patches, so that stays at ${ppd} a day.</p>`;
+    return `<p class="muted">The message gives no call settings, so they stay at ${now}.</p>`;
+}
+// "500 patches total", "the budget covers 1,500 patches": the figure is in the box now, and the box holds patches
+// per office per day. One note says so (an empty list when the figure is not worded as a total).
+function totalCaution(s) {
+    if (!s || !s.patches || !s.asTotal) return [];
+    return [`The message says "${s.asTotal}". The settings are per office per day, so I put ${s.patches} in as that. If it is a total, type what each office should get per day, for example "25 patches a day".`];
+}
+// "Budget is approved for 500 patches total. ... 50 patches per office, 2 days": the total was left out of the
+// settings, and a quiet line says so
+function totalAlsoLine(s) {
+    if (!s || !s.patches || !s.alsoTotal) return '';
+    return `<p class="muted">The message also says "${esc(s.alsoTotal)}". The settings are per office per day, so I went by "${esc(s.usedFigure)}".</p>`;
+}
+// Put figures read from a message into the settings boxes. Returns true when a box changed.
+function applySettings(s) {
+    const p = document.getElementById('patchesPerDay'), d = document.getElementById('campaignDays');
+    const before = p.value + '/' + d.value;
+    if (s.patches) p.value = s.patches;
+    if (s.days) d.value = s.days;
+    calcTotal();
+    const changed = before !== p.value + '/' + d.value;
+    if (changed) buttonsOff(null, 'button.rows-btn');
+    return changed;
+}
+// (kept under its old name: the settings boxes are filled from an email)
+function readCampaignSettings(text) { applySettings(findCampaignSettings(text)); }
+function rowsOffSettings() {
+    const g = String(getGoal()), t = String(getTotal());
+    return entries.filter(e => String(e.goal) !== g || String(e.total) !== t).length;
+}
+function rowUpdateOffer() {
+    const n = rowsOffSettings();
+    if (!n) return '';
+    return `<p>${n} ${plural(n, 'row')} already in the table ${n === 1 ? 'has' : 'have'} a different goal or total. New rows get ${getGoal()} and ${getTotal()}.</p>` + btnRow(actBtn(`Set every row to ${getGoal()} and ${getTotal()}`, () => updateAllRows(), 'rows-btn'));
+}
+function updateAllRows() {
+    if (!entries.length) return;
+    buttonsOff(null, 'button.rows-btn');
+    saveUndo('changing the goal and total of every row');
+    entries.forEach(e => { e.goal = getGoal(); e.total = getTotal(); });
+    render();
+    calcTotal();
+    tell(`<p>✓ Every row now has a goal of ${getGoal()} and a total of ${getTotal()}. ${esc(tableSummary())}</p>` + btnRow(undoButton()), 'resolved');
+}
+// "This state's list is not current", for the states and chambers of the people just read
+function cautionsFor(people) {
+    const out = [];
+    people.forEach(p => {
+        const c = p.chamberType ? rosterCaution(p.state, p.chamberType) : (/^US /.test(p.level || '') ? congressCaution() : '');
+        if (c && !cautionsSaid.has(c)) { cautionsSaid.add(c); out.push(c); }
+    });
+    return out;
+}
+// "All Kentucky legislators share one switchboard number": said once, the first time such a state comes up
+function phoneNotesFor(people) {
+    const out = [];
+    people.forEach(p => {
+        if (!p.chamberType || phoneNotesSaid.has(p.state)) return;
+        phoneNotesSaid.add(p.state);
+        [STATE_PHONE_NOTES[p.state], getSwitchboardNote(p.state)].forEach(n => { if (n && out.indexOf(n) === -1) out.push(n); });
+    });
+    return out;
+}
+function readyLine() {
+    const n = pendingList().length;
+    if (!n) return '';
+    return `<p><b>${n} ${plural(n, 'target')} ${n === 1 ? 'is' : 'are'} ready.</b> Add ${n === 1 ? 'it' : 'them'} to the table, or tell me what to change.</p>` + btnRow(`<button type="button" class="primary add-pending" onclick="confirmAddTargets()">Add ${n} to the table</button>`);
 }
 
-// Lines of the email that looked like targets but could not be placed (a name nobody has, a vacant seat, a district
-// that does not exist). They are listed under the targets so nothing is dropped without a word.
-function renderParseNotes() {
-    const el = document.getElementById('parseNotes');
-    if (!el) return;
-    if (!parseNotes.length) { el.style.display = 'none'; el.innerHTML = ''; return; }
-    el.style.display = '';
-    el.innerHTML = `<div style="font-weight:600; margin-bottom:4px;">Please check:</div>` + parseNotes.map(n => `<div style="padding:2px 0;">• ${esc(n)}</div>`).join('');
-}
-
-function finalizeParse(found) {
-    // An answer in the chat can name somebody who is already on the list: each person is kept once
-    found = found.filter((f, i) => found.findIndex(x => x.first === f.first && x.last === f.last && x.phone === f.phone) === i);
-    const chatEl = document.getElementById('parserChat');
-    if (chatEl) chatEl.style.display = 'none';
-    if (found.length) {
-        const infoEl = document.getElementById('extractedInfo');
-        infoEl.style.display = '';
-        document.getElementById('extractedPatches').textContent = document.getElementById('patchesPerDay').value;
-        document.getElementById('extractedDays').textContent = document.getElementById('campaignDays').value;
-        document.getElementById('extractedTotal').textContent = document.getElementById('totalPatches').textContent;
-        // Store found for editing
-        window._pendingConfirmTargets = found;
+// ---- Questions: one name that fits several people
+function askNext() {
+    if (chatCurrentItem) return;
+    if (!pendingAmbiguous.length) {
+        const had = questionsTotal;
+        questionsTotal = 0; questionsAsked = 0;
         renderPendingTargets();
+        if (had && pendingList().length) say(readyLine());
+        else if (had) say('<p class="muted">Nothing is waiting to be added.</p>');
+        return;
+    }
+    chatCurrentItem = pendingAmbiguous.shift();
+    chatCurrentItem.qid = ++questionSeq;
+    questionsAsked++;
+    showQuestion(chatCurrentItem, false);
+    renderPendingTargets();
+}
+// States that are already on the list or in the table come first: they are the likeliest answer
+function statesInUse() { return new Set(pendingList().concat(entries).map(t => t.state)); }
+function showQuestion(item, again, lead) {
+    if (item.el) { item.el.classList.add('answered'); item.el.querySelectorAll('button').forEach(b => { b.disabled = true; }); }
+    const c = item.candidates, qid = item.qid;
+    const states = [...new Set(c.map(x => x.state))];
+    const count = questionsTotal > 1 ? `<span class="q-count">Question ${questionsAsked} of ${questionsTotal}</span>` : '';
+    const skip = `<button type="button" class="quiet" onclick="chatPickCandidate(-1, ${qid})">Skip</button>` + (pendingAmbiguous.length ? `<button type="button" class="quiet" onclick="skipAllChat(${qid})">Skip all ${pendingAmbiguous.length + 1}</button>` : '');
+    const people = () => c.map((x, i) => `<button type="button" data-k="${i}" onclick="chatPickCandidate(${i}, ${qid})">${personName(x)}, ${esc(whereOf(x))}</button>`).join('');
+    let html = count;
+    if (item.former) {
+        // a name that belongs to somebody who left: say so, and offer the member who holds the seat now
+        html += `<p>${esc(item.former)} ${c.length === 1 ? `Add ${personName(c[0])} instead?` : 'Who should be added?'}</p>`;
+        html += btnRow((c.length === 1 ? `<button type="button" data-k="0" onclick="chatPickCandidate(0, ${qid})">Yes, add ${personName(c[0])}</button>` : people()) + skip);
+    } else if (c.length <= 6 || (states.length === 1 && c.length <= 14)) {
+        html += `<p>${lead || (again ? `Still open: which <b>${esc(item.context)}</b>?` : `<b>${esc(item.context)}</b> could be ${c.length} people. Which one?`)}</p>` + btnRow(people() + skip);
     } else {
-        // No targets found — show chat for the user to tell us who they want
-        const infoEl = document.getElementById('extractedInfo');
-        infoEl.style.display = '';
-        document.getElementById('targetsList').innerHTML = '';
-        window._pendingConfirmTargets = [];
-        renderPendingTargets();
-        // Show the review chat with a helpful message
-        const reviewChat = document.getElementById('reviewChat');
-        const reviewMsgs = document.getElementById('reviewChatMessages');
-        reviewChat.style.display = '';
-        reviewMsgs.innerHTML = `<div class="chat-msg system">No targets were automatically identified. Type a name, state + name (e.g., "AL Lee"), or district code (e.g., "HD-86") to add targets.</div>`;
+        // (the states already on the list or in the table first, then those with a member of Congress of that name)
+        const use = statesInUse(), fedStates = new Set(c.filter(x => /^US /.test(x.level || '')).map(x => x.state));
+        const rank = st => (use.has(st) ? 2 : 0) + (fedStates.has(st) ? 1 : 0);
+        states.sort((a, b) => rank(b) - rank(a) || a.localeCompare(b));
+        const intro = item.addAll ? `<b>${esc(item.context)}</b> is a district in ${states.length} states.` : `<b>${esc(item.context)}</b> could be ${c.length} people in ${states.length} states.`;
+        const more = states.length > 12 ? ' Type the state if it is not one of these.' : '';
+        html += `<p>${lead || (again ? 'Still open: ' : '') + intro} Which state?${more}${item.addAll ? '' : ' You can also type a first name or a district.'}</p>`;
+        html += btnRow(states.slice(0, 12).map(st => `<button type="button" onclick="chatNarrowByState('${st}', ${qid})">${st}</button>`).join('') + skip);
     }
+    item.el = addMsg('system question', html);
+}
+function closeQuestion(item, picked) {
+    if (!item || !item.el) return;
+    item.el.classList.add('answered');
+    item.el.querySelectorAll('button').forEach(b => {
+        b.disabled = true;
+        const k = b.getAttribute('data-k');
+        if (picked && k !== null && picked.some(p => samePerson(p, item.candidates[parseInt(k)]))) b.classList.add('chosen');
+    });
+}
+// Put somebody on the list of targets waiting for the table. Returns the line that says what happened.
+function addToList(p) {
+    const pending = pendingList();
+    if (entries.some(e => samePerson(e, p))) return `<div class="who"><b>${personName(p)}</b><span>is already in the table</span><span></span></div>`;
+    if (pending.some(x => samePerson(x, p))) return `<div class="who"><b>${personName(p)}</b><span>is already on the list</span><span></span></div>`;
+    if (!p.party && p.state && p.chamberType && p.distNum) p.party = getParty(p.state, p.chamberType, p.distNum, p.last);
+    pending.push(p);
+    return personLine(p, '✓ ');
+}
+function resolveQuestion(people) {
+    const item = chatCurrentItem;
+    closeQuestion(item, people);
+    const lines = people.map(p => addToList(p)).join('');
+    const notes = cautionsFor(people), phones = phoneNotesFor(people);
+    sayDone(lines + notesBox(notes) + (phones.length ? `<p class="muted">${phones.map(esc).join('<br>')}</p>` : ''));
+    chatCurrentItem = null;
+    renderPendingTargets();
+    askNext();
+}
+function skipQuestion() {
+    const item = chatCurrentItem;
+    if (!item) return;
+    closeQuestion(item, null);
+    addMsg('system muted', `Skipped: ${esc(item.context)}.`);
+    chatCurrentItem = null;
+    renderPendingTargets();
+    askNext();
+}
+// A button under a question. (Without a question number it answers the open one: the tests call it that way.)
+function chatPickCandidate(idx, qid) {
+    const item = chatCurrentItem;
+    if (!item || (qid !== undefined && qid !== item.qid)) return;
+    if (idx < 0 || !item.candidates[idx]) { skipQuestion(); return; }
+    resolveQuestion([item.candidates[idx]]);
+}
+function chatNarrowByState(st, qid) {
+    const item = chatCurrentItem;
+    if (!item || (qid !== undefined && qid !== item.qid)) return;
+    const filtered = item.candidates.filter(c => c.state === st);
+    if (!filtered.length) { say(`<p>None of them is from ${esc(st)}. Try another state.</p>`); showQuestion(item, true); return; }
+    // one person, or a district code written without its state: every member of that district in the state picked
+    if (filtered.length === 1 || item.addAll) { resolveQuestion(filtered); return; }
+    item.candidates = filtered;
+    showQuestion(item, true, `${filtered.length} of them are in ${esc(st)}. Which one?`);
+}
+function skipAllChat(qid) {
+    if (qid !== undefined && (!chatCurrentItem || chatCurrentItem.qid !== qid)) return;      // a button of an old question
+    const open = (chatCurrentItem ? [chatCurrentItem] : []).concat(pendingAmbiguous);
+    if (chatCurrentItem) closeQuestion(chatCurrentItem, null);
+    pendingAmbiguous = []; chatCurrentItem = null;
+    if (open.length) addMsg('system muted', `Skipped ${open.length} ${plural(open.length, 'question')}: ${open.map(a => esc(a.context)).join(', ')}.`);
+    const had = questionsTotal;
+    questionsTotal = 0; questionsAsked = 0;
+    renderPendingTargets();
+    if (had && pendingList().length) say(readyLine());
+}
+// A new email arrives while questions about the last one are open: they are left, and said so
+function leaveOpenQuestions() {
+    const open = (chatCurrentItem ? [chatCurrentItem] : []).concat(pendingAmbiguous);
+    if (chatCurrentItem) closeQuestion(chatCurrentItem, null);
+    pendingAmbiguous = []; chatCurrentItem = null;
+    if (open.length) addMsg('system muted', `Left unanswered from before: ${open.map(a => esc(a.context)).join(', ')}.`);
 }
 
+// What a typed answer says about a list of people. Returns {list} (who still fits; all: true for "both"), or
+// null when the answer says nothing that can be checked against them.
+const STATES_BY_NAME = Object.keys(US_STATE_NAMES).map(st => [US_STATE_NAMES[st].toLowerCase(), st]).sort((a, b) => b[0].length - a[0].length);
+function narrowCandidates(cands, raw) {
+    const strip = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036F]/g, '').toLowerCase();
+    const low = strip(raw).replace(/[.!?,]+$/g, '').trim();
+    const distOf = c => (c.distNum === undefined || c.distNum === null) ? '' : String(c.distNum).toLowerCase().replace(/^0+(?=\d)/, '');
+    const fed = c => /^US /.test(c.level || '');
+    const partyOf = c => c.party || getParty(c.state, c.chamberType || '', c.distNum, c.last) || '';
+    if (!low) return null;
+    if (/^(?:both|both of them|the two of them)$/.test(low)) return {list: cands.slice(), all: true, both: true};
+    if (/^(?:all|all of them|all of those|all of these|every one|everyone|each|each of them|all (?:two|three|four|five|six))$/.test(low)) return {list: cands.slice(), all: true};
+    // "the second one", "#2", "last"
+    const ords = {first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, '1st': 1, '2nd': 2, '3rd': 3, '4th': 4, '5th': 5, '6th': 6};
+    let m = low.match(/^(?:the\s+)?(first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th|last)(?:\s+one)?$/);
+    if (m) { const i = m[1] === 'last' ? cands.length - 1 : ords[m[1]] - 1; return {list: cands[i] ? [cands[i]] : []}; }
+    m = low.match(/^(?:#|no\.?\s*|number\s+|option\s+)(\d{1,2})$/);
+    if (m) { const i = parseInt(m[1]) - 1; return {list: cands[i] ? [cands[i]] : []}; }
+    // a bare number: the district, if one of them has it; else the choice with that number
+    m = low.match(/^(\d{1,3}[a-z]?)$/);
+    if (m) {
+        const d = m[1].replace(/^0+(?=\d)/, ''), byDist = cands.filter(c => distOf(c) === d);
+        if (byDist.length) return {list: byDist};
+        const i = parseInt(d) - 1;
+        return {list: (/^\d+$/.test(d) && cands[i] && cands.length <= 14) ? [cands[i]] : []};
+    }
+
+    let list = cands.slice(), used = false, byState = false;
+    const keep = fn => { used = true; list = list.filter(fn); };
+    let rest = ' ' + low.replace(/[,;()"]/g, ' ') + ' ';
+    const take = re => { const mm = rest.match(re); if (mm) rest = rest.replace(re, ' '); return mm; };
+    // a district with its chamber: "hd 86", "sd-5", "cd 3", "district 12"
+    m = take(/\b(hd|sd|cd|ad|ld|district|dist)\.?\s*[-#]?\s*(\d{1,3}[a-z]?|[a-z]+-\d+)\b/);
+    if (m) {
+        const d = m[2].replace(/^0+(?=\d)/, '');
+        keep(c => distOf(c) === d);
+        if (m[1] === 'hd' || m[1] === 'ad') keep(c => /State House/.test(c.level));
+        else if (m[1] === 'sd') keep(c => /State Senate/.test(c.level));
+        else if (m[1] === 'cd') keep(c => /^US House/.test(c.level));
+    }
+    // a state: its name, its code in capitals, or its code as the whole answer
+    let st = null;
+    for (const [name, code] of STATES_BY_NAME) { if (take(new RegExp('\\b' + name + '\\b'))) { st = code; break; } }
+    if (!st) {
+        const caps = (raw.match(/\b[A-Z]{2}\b/g) || []).filter(w => stateAbbrevs.has(w));
+        if (caps.length) { st = caps[0]; take(new RegExp('\\b' + st.toLowerCase() + '\\b')); }
+        else {
+            const only = rest.trim();
+            if (/^[a-z]{2}$/.test(only) && stateAbbrevs.has(only.toUpperCase())) { st = only.toUpperCase(); rest = ' '; }
+        }
+    }
+    // "tx-15": the state and the district
+    if (st) {
+        m = take(/^\s*-?\s*(\d{1,3}[a-z]?)\b/);
+        keep(c => c.state === st); byState = true;
+        if (m) { const d = m[1].replace(/^0+(?=\d)/, ''); keep(c => distOf(c) === d); }
+    }
+    // the level and the chamber
+    const fedWord = take(/\b(?:u\.?s\.?|federal|congress\w*|congressional|national)\b/);
+    const stateWord = take(/\b(?:state|legislat\w*)\b/);
+    const senWord = take(/\b(?:senate|senators?|sen)\b/);
+    const repWord = take(/\b(?:house|representatives?|reps?|assembly\w*|delegates?)\b/);
+    if (take(/\bspeaker\b/)) keep(c => /^Speaker\b/.test(c.title || ''));
+    if (fedWord) keep(fed);
+    if (stateWord) keep(c => !fed(c));
+    if (senWord) keep(c => /Senate/.test(c.level || ''));
+    if (repWord) keep(c => /House/.test(c.level || ''));
+    // the party
+    if (take(/\b(?:democrats?|democratic|dems?)\b/) || rest.trim() === 'd') { if (rest.trim() === 'd') rest = ' '; keep(c => partyOf(c) === 'D'); }
+    else if (take(/\b(?:republicans?|gop)\b/) || rest.trim() === 'r') { if (rest.trim() === 'r') rest = ' '; keep(c => partyOf(c) === 'R'); }
+    // what is left is a name, or part of one
+    const filler = new Set(['the', 'one', 'ones', 'from', 'of', 'in', 'a', 'an', 'guy', 'woman', 'man', 'person', 'member', 'please', 'i', 'mean', 'meant', 'its', "it's", 'it', 'is', 'that', 'this', 'who', 'which', 'yes', 'add', 'pick', 'choose', 'use', 'want', 'go', 'with', 'for', 'to', 'and', 'not', 'think', 'we', 'need', 'should', 'be', 'would']);
+    const words = rest.trim().split(/\s+/).filter(w => w && !filler.has(w));
+    words.forEach(w => {
+        const q = w.replace(/[^a-z0-9'-]/g, '');
+        if (q.length < 2) return;
+        keep(c => {
+            const parts = (strip(c.first) + ' ' + strip(c.last)).split(/[\s.-]+/).filter(Boolean);
+            return parts.some(p => p.indexOf(q) === 0) || firstMatch(c.first, q) && q.length >= 3;
+        });
+    });
+    return used ? {list, byState} : null;
+}
+// A typed answer to the open question. Returns true when the message was an answer.
+function handleChatReply(textArg) {
+    const item = chatCurrentItem;
+    if (!item) return false;
+    const text = String(textArg === undefined || textArg === null ? '' : textArg).trim();
+    if (!text) return false;
+    const low = text.toLowerCase().replace(/[.!]+$/, '');
+    if (/^(?:skip all|skip (?:the )?(?:rest|others|them all|everything)|skip all of them)$/.test(low)) { skipAllChat(); return true; }
+    if (/^(?:skip|skip (?:it|this|that|this one|that one|him|her)|none|neither|none of (?:them|these|those)|no ?one|nobody|not sure|no idea|i don'?t know|don'?t know|dunno|pass|leave (?:it|that|him|her)(?: out)?|n\/a|next)$/.test(low)) { skipQuestion(); return true; }
+    if (item.candidates.length === 1 && /^(?:yes|y|yep|yeah|sure|ok|okay|correct|right|please|do it|add (?:him|her|them|it)|yes please|go ahead)$/.test(low)) { resolveQuestion([item.candidates[0]]); return true; }
+    if (/^(?:no|n|nope|no thanks)$/.test(low)) { skipQuestion(); return true; }
+    // "Rick and Tim", "FL and SC": several of them, each one clear
+    const several = text.split(/\s*(?:,|&|\+|\band\b)\s*/i).map(x => x.trim()).filter(Boolean);
+    if (several.length >= 2 && several.length <= 6) {
+        const picks = several.map(part => narrowCandidates(item.candidates, part));
+        if (picks.every(x => x && !x.all && x.list.length === 1)) {
+            const people = [];
+            picks.forEach(x => { if (!people.some(p => samePerson(p, x.list[0]))) people.push(x.list[0]); });
+            resolveQuestion(people);
+            return true;
+        }
+    }
+    const r = narrowCandidates(item.candidates, text);
+    if (!r || !r.list.length) return false;
+    if (r.all) {
+        if (r.both && item.candidates.length !== 2) { say(`<p>There are ${item.candidates.length} of them. Which ones? Type their states or first names with "and" between them, or pick one.</p>`); showQuestion(item, true); return true; }
+        if (item.candidates.length > 6 && !item.addAll) { say(`<p>That would add all ${item.candidates.length}. Narrow it down first: a state, a first name or a district.</p>`); showQuestion(item, true); return true; }
+        resolveQuestion(item.candidates.slice());
+        return true;
+    }
+    if (r.list.length === 1 || (item.addAll && r.byState)) { resolveQuestion(r.list); return true; }
+    if (r.list.length < item.candidates.length) {
+        item.candidates = r.list;
+        showQuestion(item, true, `That leaves ${r.list.length}. Which one?`);
+        return true;
+    }
+    return false;
+}
+
+// ---- The list of targets waiting for the table (above the message box)
 function renderPendingTargets() {
-    const found = window._pendingConfirmTargets || [];
-    const targetsList = document.getElementById('targetsList');
-    
-    // Render each target with a remove button
-    targetsList.innerHTML = found.map((t, i) => `
-        <div class="item" style="display:flex; align-items:center; justify-content:space-between; padding:4px 0;">
-            <span>✓ ${t.first} ${t.last} (${t.state}) — ${t.title} — ${t.phone}</span>
-            <button onclick="removePendingTarget(${i})" style="background:none; border:none; color:var(--danger); cursor:pointer; font-size:16px; padding:2px 8px; border-radius:4px; flex-shrink:0;" title="Remove this target" onmouseover="this.style.background='var(--danger-light)'" onmouseout="this.style.background='none'">✕</button>
-        </div>
-    `).join('');
-    
-    // Show confirm/cancel/chat area
-    let confirmEl = document.getElementById('confirmAddTargets');
-    if (!confirmEl) {
-        confirmEl = document.createElement('div');
-        confirmEl.id = 'confirmAddTargets';
-        confirmEl.style.cssText = 'margin-top:16px; padding-top:16px; border-top:1px solid var(--border);';
-        document.getElementById('extractedInfo').appendChild(confirmEl);
-    }
-    confirmEl.style.display = '';
-    const earlierMsgs = document.getElementById('reviewChatMessages');
-    const keepMsgs = earlierMsgs ? earlierMsgs.innerHTML : '';
-    confirmEl.innerHTML = `
-        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
-            <button class="btn btn-primary" onclick="confirmAddTargets()" style="font-size:14px; padding:10px 20px;" ${found.length === 0 ? 'disabled style="opacity:0.5;font-size:14px;padding:10px 20px;"' : ''}>
-                Add ${found.length} target${found.length === 1 ? '' : 's'} to table
-            </button>
-            <button class="btn btn-ghost" onclick="cancelParse()" style="font-size:13px; color:var(--danger);">
-                Cancel
-            </button>
-            <span style="font-size:13px; color:var(--text-secondary);">
-                ${found.length} legislator${found.length === 1 ? '' : 's'} — click ✕ to remove, or use chat below to adjust.
-            </span>
-        </div>
-        <div id="reviewChat" style="display:none; border-top:1px solid var(--border); padding-top:12px;">
-            <div style="font-size:13px; font-weight:600; color:var(--text-secondary); margin-bottom:8px;">Adjust targets:</div>
-            <div id="reviewChatMessages" style="max-height:200px; overflow-y:auto; margin-bottom:10px;"></div>
-            <div style="display:flex; gap:8px;">
-                <input type="text" id="reviewChatInput" placeholder="Type a name or code to add (e.g., 'AL Daniels', 'OH-13') or 'remove Daniels'..." style="flex:1; font-size:13px;" onkeydown="if(event.key==='Enter')handleReviewChat()">
-                <button class="btn btn-primary" onclick="handleReviewChat()" style="white-space:nowrap;">Send</button>
-            </div>
-        </div>
-    `;
-    // Auto-show review chat if there are targets (so user can add/adjust)
-    const reviewChat = document.getElementById('reviewChat');
-    if (reviewChat) reviewChat.style.display = '';
-    const msgsNow = document.getElementById('reviewChatMessages');
-    if (msgsNow && keepMsgs) { msgsNow.innerHTML = keepMsgs; msgsNow.scrollTop = msgsNow.scrollHeight; }
+    const tray = document.getElementById('pendingTray'), list = pendingList();
+    // a live "Add n to the table" button in the conversation keeps the right number
+    chatLog().querySelectorAll('button.add-pending:not(:disabled)').forEach(b => { if (list.length) b.textContent = `Add ${list.length} to the table`; else b.disabled = true; });
+    if (!tray) return;
+    if (!list.length) { tray.hidden = true; tray.innerHTML = ''; return; }
+    const open = tray.getAttribute('data-open') === '1';
+    const questions = (chatCurrentItem ? 1 : 0) + pendingAmbiguous.length;
+    tray.hidden = false;
+    tray.innerHTML = `<div class="tray-bar"><span class="tray-count"><b>${list.length}</b> ready to add${questions ? `, ${questions} ${plural(questions, 'question')} open` : ''}</span>` +
+        `<button type="button" class="link-btn" onclick="togglePendingList()">${open ? 'Hide list' : 'Show list'}</button>` +
+        `<button type="button" class="btn btn-primary btn-small" onclick="confirmAddTargets()">Add ${list.length} to the table</button></div>` +
+        (open ? `<div class="tray-list" id="targetsList">` + list.map((t, i) => `<div class="item"><b>${personName(t)}</b><span>${esc(whereOf(t))}</span><span class="tel">${esc(t.phone)}</span><button type="button" onclick="removePendingTarget(${i})" title="Take ${personName(t)} off the list" aria-label="Take ${personName(t)} off the list">✕</button></div>`).join('') + (list.length > 1 ? `<div class="tray-all"><button type="button" class="link-btn" onclick="clearPendingList()">Take all ${list.length} off the list</button></div>` : '') + `</div>` : '');
 }
-
+function togglePendingList() {
+    const tray = document.getElementById('pendingTray');
+    tray.setAttribute('data-open', tray.getAttribute('data-open') === '1' ? '0' : '1');
+    renderPendingTargets();
+}
 function removePendingTarget(idx) {
-    const found = window._pendingConfirmTargets || [];
-    const removed = found.splice(idx, 1)[0];
+    const removed = pendingList().splice(idx, 1)[0];
     if (!removed) return;
     renderPendingTargets();
-    // Show removal in review chat
-    const reviewMsgs = document.getElementById('reviewChatMessages');
-    if (reviewMsgs) {
-        reviewMsgs.innerHTML += `<div class="chat-msg system" style="color:var(--danger);">Removed ${removed.first} ${removed.last} (${removed.state})</div>`;
-        reviewMsgs.scrollTop = reviewMsgs.scrollHeight;
-    }
+    addMsg('system muted', `Took ${personName(removed)} (${esc(removed.state)}) off the list.`);
 }
-
 function cancelParse() {
     window._pendingConfirmTargets = [];
-    parseNotes = [];
-    renderParseNotes();
-    document.getElementById('extractedInfo').style.display = 'none';
-    document.getElementById('targetsList').innerHTML = '';
-    const confirmEl = document.getElementById('confirmAddTargets');
-    if (confirmEl) confirmEl.style.display = 'none';
+    renderPendingTargets();
+}
+function clearPendingList() {
+    const n = pendingList().length;
+    if (!n) return;
+    cancelParse();
+    addMsg('system muted', `Took all ${n} off the list.`);
 }
 
-function handleReviewChat() {
-    const input = document.getElementById('reviewChatInput');
-    const text = input.value.trim();
-    if (!text) return;
-    input.value = '';
-
-    // (looked up each time: redrawing the list replaces the message area)
-    const say = html => { const el = document.getElementById('reviewChatMessages'); el.innerHTML += html; el.scrollTop = el.scrollHeight; };
-    say(`<div class="chat-msg user">${esc(text)}</div>`);
-
-    // Check if they want to remove someone
-    const removeMatch = text.match(/^(?:remove|drop|delete|take out|no|not)\s+(.+)/i);
-    if (removeMatch) {
-        const nameToRemove = removeMatch[1].trim().toLowerCase();
-        const found = window._pendingConfirmTargets || [];
-        const idx = found.findIndex(t =>
-            t.last.toLowerCase().includes(nameToRemove) ||
-            t.first.toLowerCase().includes(nameToRemove) ||
-            (t.first + ' ' + t.last).toLowerCase().includes(nameToRemove)
-        );
-        if (idx >= 0) {
-            const removed = found.splice(idx, 1)[0];
-            renderPendingTargets();
-            say(`<div class="chat-msg system" style="color:var(--danger);">Removed ${esc(removed.first)} ${esc(removed.last)} (${removed.state})</div>`);
-        } else {
-            say(`<div class="chat-msg system">Couldn't find "${esc(removeMatch[1])}" in the current list.</div>`);
-        }
-        return;
-    }
-
-    // Otherwise add. The line is read the same way a line of an email is, so everything that works there works
-    // here: a name, a state and a name ("AL Daniels"), a title, a district code ("OH-13", "AL HD-86", "MI-SH-74").
-    const line = text.replace(/^\s*(?:please\s+)?(?:add|also\s+add|also|include)\b\s*:?\s*/i, '') || text;
-    const pending = window._pendingConfirmTargets || (window._pendingConfirmTargets = []);
-    const parsed = extractTargets('Targets:\n' + line, {stateLevel: pending.some(t => !!t.chamberType)});
-    const isPending = t => pending.some(p => p.first === t.first && p.last === t.last && p.phone === t.phone);
-    const msgs = [];
-    let added = 0;
-    parsed.found.forEach(t => {
-        if (isPending(t)) msgs.push(`<div class="chat-msg system">${esc(t.first)} ${esc(t.last)} is already in the list.</div>`);
-        else { pending.push(t); added++; msgs.push(`<div class="chat-msg resolved">✓ Added ${esc(t.first)} ${esc(t.last)} (${t.state}) — ${esc(t.title)}</div>`); }
-    });
-    parsed.ambiguous.forEach(a => {
-        const c = a.candidates;
-        if (c.length <= 8) {
-            // Show pick buttons
-            window._reviewChatCandidateSets = window._reviewChatCandidateSets || [];
-            const setIdx = window._reviewChatCandidateSets.push(c) - 1;
-            msgs.push(`<div class="chat-msg system">${a.former ? esc(a.former) + (c.length === 1 ? ` Add ${esc(c[0].first)} ${esc(c[0].last)} instead?` : ' Who should be added?') : `${c.length} matches for "${esc(a.context)}" — which one?`}<div class="chat-quick-btns">` +
-                c.map((x, i) => `<button onclick="reviewChatPick(${setIdx}, ${i})">${esc(x.first)} ${esc(x.last)} (${x.state}) — ${esc(x.level)}</button>`).join('') + `</div></div>`);
-        } else {
-            const states = [...new Set(c.map(r => r.state))];
-            const bare = a.context.replace(/\s*\(.*$/, '');
-            msgs.push(`<div class="chat-msg system">"${esc(a.context)}": ${c.length} matches across ${states.length} states. Add a state code to narrow down (e.g., "${states[0]} ${esc(bare)}").</div>`);
-        }
-    });
-    parsed.notes.forEach(n => msgs.push(`<div class="chat-msg system">${esc(n)}</div>`));
-    if (!parsed.found.length && !parsed.ambiguous.length && (!parsed.notes.length || parsed.notes.some(n => /^No match/.test(n)))) {
-        msgs.push(`<div class="chat-msg system">${parsed.notes.length ? '' : `No matches found for "${esc(text)}". `}Try a full name with state (e.g., "AL Paul Lee") or a district code (e.g., "AL HD-86").</div>`);
-    }
-    if (added) renderPendingTargets();
-    say(msgs.join(''));
+function tableSummary() {
+    const n = entries.length;
+    if (!n) return 'The table is empty.';
+    const sum = entries.reduce((s, e) => s + (parseFloat(e.total) || 0), 0);
+    return `The table has ${n} ${plural(n, 'entry', 'entries')}, ${sum.toLocaleString('en-US')} patches in all.`;
+}
+// Remember the table and the list as they are, before a change. (entriesBefore: the rows as they were, when the
+// change has been made already.) Only the newest "Undo" button stays live.
+function saveUndo(label, entriesBefore) {
+    buttonsOff(null, 'button.undo-btn');
+    undoState = {label, entries: entriesBefore || entries.map(e => Object.assign({}, e)), pending: pendingList().slice()};
+}
+const undoButton = () => actBtn('Undo', () => undoLast(), 'quiet undo-btn');
+function undoLast() {
+    if (!undoState) { say('<p>There is nothing to undo.</p>'); return; }
+    const u = undoState;
+    undoState = null;
+    buttonsOff(null, 'button.undo-btn');
+    entries = u.entries;
+    window._pendingConfirmTargets = u.pending;
+    render();
+    renderPendingTargets();
+    tell(`<p>Undone: ${esc(u.label)}. ${esc(tableSummary())}</p>`);
 }
 
-function reviewChatPick(setIdx, idx) {
-    const t = ((window._reviewChatCandidateSets || [])[setIdx] || [])[idx];
-    if (!t) return;
-    const pending = window._pendingConfirmTargets || (window._pendingConfirmTargets = []);
-    const already = pending.some(p => p.first === t.first && p.last === t.last && p.phone === t.phone);
-    // That question is answered: its buttons go grey (before the list is redrawn, so they stay grey)
-    document.querySelectorAll(`#reviewChatMessages button[onclick^="reviewChatPick(${setIdx},"]`).forEach(b => { b.setAttribute('disabled', ''); b.style.opacity = '0.5'; });
-    if (!already) { pending.push(t); renderPendingTargets(); }
-    const el = document.getElementById('reviewChatMessages');
-    el.innerHTML += already ? `<div class="chat-msg system">${esc(t.first)} ${esc(t.last)} is already in the list.</div>`
-        : `<div class="chat-msg resolved">✓ Added ${esc(t.first)} ${esc(t.last)} (${t.state}) — ${esc(t.title)}</div>`;
-    el.scrollTop = el.scrollHeight;
+// Where the table sits under the conversation (a phone, a narrow window): a button that goes to it
+function tableLink() {
+    const layout = document.querySelector('.layout');
+    const stacked = !!layout && getComputedStyle(layout).gridTemplateColumns.trim().split(/\s+/).length < 2;
+    return stacked ? actBtn('Go to the table', () => { const el = document.querySelector('.sheet'); if (el && el.scrollIntoView) el.scrollIntoView({block: 'start'}); }, '', true) : '';
 }
-
+// Move the list into the table
 function confirmAddTargets() {
-    const found = window._pendingConfirmTargets || [];
-    if (!found.length) return;
+    const found = pendingList();
+    if (!found.length) { say('<p>Nothing is waiting to be added. Paste an email or type a name first.</p>'); return; }
+    saveUndo(`adding ${found.length} ${plural(found.length, 'target')} to the table`);
     let added = 0;
     found.forEach(f => {
-        const isDupe = entries.some(e => e.first === f.first && e.last === f.last && e.phone === f.phone);
-        if (!isDupe) {
-            const entry = {...f, goal: getGoal(), total: getTotal()};
-            if (!entry.party && entry.state && entry.chamberType && entry.distNum) {
-                entry.party = getParty(entry.state, entry.chamberType, entry.distNum, entry.last);
-            }
-            entries.push(entry);
-            added++;
-        }
+        if (entries.some(e => samePerson(e, f))) return;
+        const entry = Object.assign({}, f, {goal: getGoal(), total: getTotal()});
+        if (!entry.party && entry.state && entry.chamberType && entry.distNum) entry.party = getParty(entry.state, entry.chamberType, entry.distNum, entry.last);
+        entries.push(entry);
+        added++;
     });
+    const dupes = found.length - added;
+    window._pendingConfirmTargets = [];
     fixSenatorTargets();
     render();
-    // Update confirm area to show success: count what was really added, and say so if some were already there
-    const confirmEl = document.getElementById('confirmAddTargets');
-    if (confirmEl) {
-        const dupes = found.length - added;
-        confirmEl.innerHTML = `<span style="font-size:13px; color:#065f46; font-weight:600;">✓ ${added} target${added === 1 ? '' : 's'} added to table${dupes ? ` (${dupes} already in the table)` : ''}.</span>`;
+    renderPendingTargets();
+    const open = (chatCurrentItem ? 1 : 0) + pendingAmbiguous.length;
+    const html = `<p>✓ Added ${added} to the table${dupes ? ` (${dupes} already there)` : ''}. ${esc(tableSummary())}</p>` + btnRow(actBtn('Export CSV', () => exportCSV(), 'primary') + tableLink() + undoButton());
+    sayDone(html);
+    if (open && chatCurrentItem) showQuestion(chatCurrentItem, true);
+}
+
+// ---- Changes typed into the conversation. Returns true when the message was one.
+function runCommand(t, duringQuestion) {
+    const low = t.toLowerCase().replace(/[.!]+$/, '').trim();
+    // the answer to a yes-or-no question just asked ("Add them all to the table?")
+    if (yesNo) {
+        const q = yesNo;
+        yesNo = null;
+        buttonsOff(q.el);
+        if (/^(?:yes|y|yep|yeah|sure|ok|okay|please|do it|go ahead|yes please|add them|add them all|add all)$/.test(low)) { q.yes(); return true; }
+        if (/^(?:no|n|nope|no thanks|never mind|nevermind|cancel|don'?t)$/.test(low)) { q.no(); return true; }
     }
-    // The list above is now in the table. Its remove buttons no longer do anything, so take them away.
-    document.querySelectorAll('#targetsList button').forEach(b => b.remove());
-    window._pendingConfirmTargets = [];
+    if (/^(?:help|\?+|what can (?:you|i) (?:do|type|say|ask)|how does this work|commands)$/.test(low)) { helpMessage(); return true; }
+    if (/^undo(?: that| it)?$/.test(low)) { undoLast(); return true; }
+    if (/^(?:export|download|save)(?: (?:the|a|as|to))?(?: (?:csv|table|file|spreadsheet|patch table))?$|^csv$/.test(low)) { exportCSV(); return true; }
+    if (/^(?:start over|start again|start fresh|new email|new list|reset)$/.test(low)) { startOver(); return true; }
+    if (/^(?:clear|empty|wipe)(?: (?:the|out the))? table$|^clear (?:all|everything)$/.test(low)) { clearAll(); return true; }
+    if (/^(?:clear|empty)(?: the)? list$/.test(low)) { const n = pendingList().length; cancelParse(); addMsg('system muted', n ? `Took all ${n} off the list.` : 'The list is already empty.'); return true; }
+    let m = low.match(/^(?:(show|hide|toggle|add|remove)\s+)?(?:the\s+)?part(?:y|ies)(?:\s+column)?$/);
+    if (m) {
+        const want = m[1] === 'hide' || m[1] === 'remove' ? false : (m[1] === 'toggle' || !m[1] ? !showPartyColumn : true);
+        if (want !== showPartyColumn) togglePartyColumn();
+        addMsg('system muted', `The party column is ${showPartyColumn ? 'showing' : 'hidden'}.`);
+        return true;
+    }
+    // "remove Collins", "drop CA-11"; "no Collins" and "not Tillis" too, when a name follows (a capital letter)
+    m = t.match(/^(?:please\s+)?(remove|drop|delete|take\s+out|take\s+off|cut|lose|not|no|without|minus|except)\s+(.+)$/i);
+    if (m && (!/^(?:not|no|without|minus|except)$/i.test(m[1]) || (/^[A-Z\u00C0-\u00DE]/.test(m[2]) && m[2].split(/\s+/).length <= 4))) {
+        if (removeCommand(m[2])) return true;
+    }
+    m = t.match(/^(?:who(?:'s|\s+is|\s+are|\s+represents|\s+holds|\s+has)|look\s*up|find|search(?:\s+for)?|show\s+me|(?:what(?:'s|\s+is)\s+)?(?:the\s+)?(?:phone|number|phone\s+number)\s+(?:for|of))\s+(.+?)\??$/i);
+    if (m) { lookupOnly(m[1]); return true; }
+    if (tryLoadCommand(t)) return true;
+    if (trySettingsOnly(t)) return true;
+    if (/^(?:add (?:them|these|those|all|it|everyone|everybody)(?: all)?(?: (?:in|to (?:the )?(?:table|list|sheet)))?|add (?:all )?to (?:the )?table|put (?:them|it) in(?: the table)?|confirm)$/.test(low)) {
+        if (pendingList().length) confirmAddTargets();
+        else addMsg('system muted', 'Nothing is waiting to be added.');
+        return true;
+    }
+    // "ok", "looks good": the list goes into the table when one is waiting (not while a question is open: there
+    // "yes" and "ok" are answers)
+    if (!duringQuestion && /^(?:looks? good|that'?s (?:right|it|all|everything|correct)|go ahead|yes|yep|yeah|ok(?:ay)?|sure|correct|done)$/.test(low)) {
+        if (pendingList().length) confirmAddTargets();
+        else addMsg('system muted', 'OK.');
+        return true;
+    }
+    if (/^(?:thanks|thank you|thx|ty|great|perfect|awesome|cool|nice|got it|ok thanks|okay thanks|thanks so much)$/.test(low)) { addMsg('system muted', 'Any time.'); return true; }
+    if (/^(?:no|nope|never mind|nevermind|no thanks)$/.test(low)) { addMsg('system muted', 'OK.'); return true; }
+    if (/^(?:hi|hello|hey|hi there|hello there|hey there|good (?:morning|afternoon|evening))$/.test(low)) { addMsg('system muted', 'Hello. Paste the client\'s email, or type who to call.'); return true; }
+    return false;
+}
+function helpMessage() {
+    say(`<p>What I understand:</p><ul>` +
+        `<li>A pasted email, or a list of names and districts: I read the targets and the call settings.</li>` +
+        `<li>"add AL Daniels", "OH-13", "Sen. Collins": more targets.</li>` +
+        `<li>"remove Collins": takes somebody off the list or out of the table.</li>` +
+        `<li>"40 patches, 3 days": changes the call settings.</li>` +
+        `<li>"all Ohio state senators", "the whole US Senate", "Texas House Republicans": a full group.</li>` +
+        `<li>"who is NY-14?": looks somebody up without adding them.</li>` +
+        `<li>"add to table", "export", "undo", "start over".</li></ul>` +
+        `<p class="muted">${esc(dataFreshnessLine())}</p>`);
+}
+
+// The people in a list that a few typed words point to ("Collins", "Sen. Collins", "CA-11", "Susan")
+function matchPeople(list, q) {
+    if (!list.length) return [];
+    let people = [];
+    try {
+        const r = extractTargets('Targets:\n' + q, {typed: true});
+        people = r.found.slice();
+        r.ambiguous.forEach(a => { people = people.concat(a.candidates); });
+    } catch (e) { people = []; }
+    const hits = list.filter(x => people.some(p => samePerson(p, x)));
+    if (hits.length) return hits;
+    const words = q.replace(/^(?:the|sen\.?|senator|rep\.?|representative|congressman|congresswoman|speaker|del\.?|delegate)\s+/i, '').toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return [];
+    return list.filter(x => {
+        const hay = ` ${x.first} ${x.last} ${x.state} ${x.target} `.toLowerCase();
+        return words.every(w => hay.indexOf(' ' + w) !== -1);
+    });
+}
+// "remove Collins": off the list of waiting targets first, else out of the table
+function removeCommand(rest) {
+    const q = rest.replace(/\s+(?:from|off|out of)\s+(?:the\s+)?(?:list|table|sheet)\b.*$/i, '').replace(/[.!]+$/, '').replace(/\s+please$/i, '').replace(/\s+(?:too|also|as well)$/i, '').trim();
+    if (!q) return false;
+    // "remove Budd and Collins": each name on its own
+    const several = q.split(/\s*(?:,|&|\band\b)\s*/i).map(x => x.trim()).filter(Boolean);
+    if (several.length > 1) { several.forEach(name => removeCommand(name)); return true; }
+    const pending = pendingList();
+    if (/^(?:all|everyone|everybody|everything|them all|all of them)$/i.test(q)) {
+        if (pending.length) { const n = pending.length; cancelParse(); addMsg('system muted', `Took all ${n} off the list.`); }
+        else if (entries.length) clearAll();
+        else addMsg('system muted', 'There is nothing to remove.');
+        return true;
+    }
+    let from = 'list', hits = matchPeople(pending, q);
+    if (!hits.length) { from = 'table'; hits = matchPeople(entries, q); }
+    if (!hits.length) {
+        say(`<p>Nobody called "${esc(q)}" is on the list or in the table, so nothing was removed.</p>`);
+        return true;
+    }
+    const take = people => {
+        if (from === 'list') {
+            window._pendingConfirmTargets = pendingList().filter(x => !people.some(p => samePerson(p, x)));
+            renderPendingTargets();
+            addMsg('system muted', `Took ${namesList(people)} off the list.`);
+        } else {
+            saveUndo(`removing ${people.map(p => p.first + ' ' + p.last).join(', ')} from the table`);
+            entries = entries.filter(x => !people.some(p => samePerson(p, x)));
+            fixSenatorTargets();
+            render();
+            say(`<p>Removed ${namesList(people)} from the table. ${esc(tableSummary())}</p>` + btnRow(undoButton()));
+        }
+    };
+    if (hits.length === 1) { take(hits); return true; }
+    say(`<p>"${esc(q)}" fits ${hits.length} people ${from === 'list' ? 'on the list' : 'in the table'}. Which one should go?</p>` +
+        btnRow(hits.slice(0, 12).map(h => actBtn(`${personName(h)}, ${esc(whereOf(h))}`, () => take([h]))).join('') + (hits.length <= 12 ? actBtn(`All ${hits.length}`, () => take(hits)) : '') + actBtn('None of them', () => addMsg('system muted', 'Nothing was removed.'), 'quiet')));
+    return true;
+}
+// "40 patches, 3 days": new call settings and nothing else
+function trySettingsOnly(t) {
+    const s = findCampaignSettings(t);
+    if (!s.patches) {
+        // "40 a day", "make it 40 per office", "40 each"
+        const m = t.match(/\b(\d{1,4})\s*(?:(?:calls?)\b|(?:a|per|each|\/)\s*(?:day|office|target|member)\b|each\b|apiece\b)/i);
+        if (m) s.patches = parseInt(m[1]);
+    }
+    if (!s.patches && !s.days) return false;
+    const r = extractTargets(t);
+    if (r.found.length || r.ambiguous.length) return false;
+    const changed = applySettings(s);
+    const ppd = getGoal(), days = getDays();
+    say(`<p>${changed ? '✓ Call settings are now' : 'Call settings are already'} ${ppd} ${plural(ppd, 'patch', 'patches')} per office per day for ${days} ${plural(days, 'day')}, ${ppd * days} per office in total.</p>` + totalAlsoLine(s) + notesBox(totalCaution(s)) + rowUpdateOffer());
+    return true;
+}
+// "who is NY-14?": show who it is, with a button to add them
+function lookupOnly(q) {
+    const r = extractTargets('Targets:\n' + q, {typed: true});
+    const people = r.found.slice();
+    let more = 0;
+    r.ambiguous.forEach(a => { if (people.length + a.candidates.length <= 12) a.candidates.forEach(c => people.push(c)); else more += a.candidates.length; });
+    if (!people.length && !more) {
+        say(`<p>${r.notes.length ? r.notes.map(esc).join('<br>') : `I have nobody on file for "${esc(q)}".`}</p>` + webOffer(q));
+        return;
+    }
+    const rows = people.map(p => personLine(p)).join('');
+    const notes = r.notes.concat(cautionsFor(people));
+    say((rows ? `<div class="people">${rows}</div>` : '') + (more ? `<p class="muted">"${esc(q)}" fits ${more + (rows ? ' more' : '')} people. Add a state or a first name to narrow it down.</p>` : '') + notesBox(notes) +
+        (people.length ? btnRow(people.map(p => actBtn(`Add ${personName(p)}`, () => { sayDone(addToList(p)); renderPendingTargets(); if (chatCurrentItem) showQuestion(chatCurrentItem, true); }, '', true)).join('')) : ''));
+}
+
+// ---- "all Ohio state senators", "the whole US Senate", "Texas House Republicans": a full group, typed
+// The message has to be nothing but the group: a state, a chamber, a party and small words. "Texas House: Smith,
+// Jones" and "All, please see the targets below" are read as usual.
+function tryLoadCommand(text) {
+    const t = text.trim().replace(/[.!?]+$/, '');
+    if (t.indexOf('\n') !== -1 || t.split(/\s+/).length > 12 || /[:;]/.test(t)) return false;
+    let rest = ' ' + t.toLowerCase().replace(/[,"]/g, ' ') + ' ';
+    const take = re => { const m = rest.match(re); if (m) rest = rest.replace(re, ' '); return m; };
+    let st = null;
+    for (const [name, code] of STATES_BY_NAME) { if (take(new RegExp('\\b' + name + "(?:'s)?(?![a-z])"))) { st = code; break; } }
+    if (!st) { const caps = (t.match(/\b[A-Z]{2}\b/g) || []).filter(w => stateAbbrevs.has(w)); if (caps.length) { st = caps[0]; take(new RegExp('\\b' + st.toLowerCase() + "(?:'s)?(?![a-z])")); } }
+    const party = take(/\b(?:republicans?|gop)\b/) ? 'R' : (take(/\b(?:democrats?|democratic|dems?)\b/) ? 'D' : null);
+    const general = !!take(/\bgeneral\s+assembly\b/);
+    const fedWord = !!take(/\b(?:u\.?s\.?|federal|congress\w*|congressional)\b/);
+    const stateWord = !!take(/\b(?:state|legislat\w*)\b/) || general;
+    const senWord = !!take(/\b(?:senate|senators?|sens)\b/);
+    const houseWord = !!take(/\b(?:house|representatives?|reps|assembly\w*|delegates)\b/);
+    const delegation = !!take(/\bdelegation\b/);
+    const allWord = /\b(?:all|every|everyone|everybody|each|entire|whole|full)\b/.test(rest);
+    if (!(fedWord || stateWord || senWord || houseWord || delegation)) return false;
+    const filler = new Set(['all', 'every', 'everyone', 'everybody', 'each', 'the', 'entire', 'whole', 'full', 'of', 'in', 'from', 'for', 'please', 'add', 'load', 'pull', 'get', 'give', 'me', 'i', 'we', 'need', 'include', 'call', 'to', 'table', 'list', 'and', 'members', 'member', 'two', 'both', '2', 'our', 'their', 'caucus', 'chambers', 'chamber', '100', '435', '535', 'its', 'whole', 'who', 'are', 'them']);
+    if (rest.trim().split(/\s+/).some(w => w && !filler.has(w))) return false;
+    // a state and a chamber are enough ("Texas House Republicans", "Maine senators"); with no state it takes an "all"
+    // or a "US" ("all senators", "the US Senate")
+    if (!st && !(allWord || fedWord)) return false;
+
+    const partyName = party === 'R' ? 'Republicans' : (party === 'D' ? 'Democrats' : '');
+    const run = (s, ch) => loadChamber(s, ch, {party});
+    const no = () => addMsg('system muted', 'Nothing was added.');
+    // no state: all of Congress, or one of its chambers
+    if (!st) {
+        if (stateWord && !fedWord) { say('<p>Which state? Type it with the request, for example "all Ohio state senators".</p>'); return true; }
+        const ch = senWord && !houseWord ? 'FED-SEN' : (houseWord && !senWord ? 'FED-HOUSE' : 'FED-BOTH');
+        const what = ch === 'FED-SEN' ? 'the US Senate' : (ch === 'FED-HOUSE' ? 'the US House' : 'all of Congress');
+        askYesNo(`<p>That is ${partyName ? `the ${partyName} of ${what}` : `${what}: ${chamberSize('FEDERAL', ch)} seats`}. Add them to the table?</p>`, 'Yes, add them', () => run('FEDERAL', ch), 'No', no);
+        return true;
+    }
+    const has = ch => (ch === 'SH' || ch === 'SS') ? !!stateLeg[`${st}-${ch}`] : (ch === 'STATE-BOTH' || ch === 'ALL' ? !!stateLeg[`${st}-SH`] && !!stateLeg[`${st}-SS`] : true);
+    let ch = null;
+    if (stateWord) ch = senWord && !houseWord ? 'SS' : (houseWord && !senWord ? 'SH' : 'STATE-BOTH');
+    else if (fedWord) ch = senWord && !houseWord ? 'US-SEN' : (houseWord && !senWord ? 'US-HOUSE' : 'US-BOTH');
+    else if (delegation && !senWord && !houseWord) ch = 'US-BOTH';
+    if (ch === 'STATE-BOTH' && !has('STATE-BOTH')) ch = has('SS') ? 'SS' : 'SH';
+    if (ch && !has(ch)) ch = null;
+    if (ch) {
+        const size = chamberSize(st, ch);
+        if (size > 40 && !party) askYesNo(`<p>${esc(chamberLabel(st, ch))}: ${size} seats. Add them all to the table?</p>`, 'Yes, add them', () => run(st, ch), 'No', no);
+        else run(st, ch);
+        return true;
+    }
+    // "Ohio senators", "Texas House": the members of Congress or the legislature? Ask.
+    const choices = (senWord && !houseWord ? ['US-SEN', 'SS'] : (houseWord && !senWord ? ['US-HOUSE', 'SH'] : ['US-BOTH', 'SH', 'SS', 'STATE-BOTH', 'ALL'])).filter(has);
+    say(`<p>${esc(US_STATE_NAMES[st])}${partyName ? ' ' + partyName : ''}: which group?</p>` + btnRow(choices.map(c => actBtn(`${esc(chamberLabel(st, c))} (${chamberSize(st, c)})`, () => run(st, c))).join('') + actBtn('None', no, 'quiet')));
+    return true;
+}
+// A question with a yes and a no: the buttons, or the words typed. It is dropped when something else is sent.
+function dropYesNo() { if (yesNo) { buttonsOff(yesNo.el); yesNo = null; } }
+function askYesNo(html, yesLabel, yesFn, noLabel, noFn) {
+    const mine = {};
+    const done = fn => () => { if (yesNo === mine) yesNo = null; fn(); };
+    mine.yes = done(yesFn); mine.no = done(noFn);
+    dropYesNo();
+    mine.el = say(html + btnRow(actBtn(yesLabel, mine.yes, 'primary') + actBtn(noLabel, mine.no, 'quiet')));
+    yesNo = mine;
+}
+
+// ---- When the page is shown inside another page (see "INSIDE ANOTHER PAGE" below): a look on the web
+function webOffer(name, notes) {
+    if (!hostPage.can.lookup) return '';
+    const names = name ? [name] : (notes || []).map(n => { const m = n.match(/^No match for "([^"]+)"/); return m ? m[1] : null; }).filter(Boolean);
+    if (!names.length) return '';
+    return btnRow(names.slice(0, 4).map(n => actBtn(`Look up "${esc(n)}" online`, () => lookupOnline(n))).join(''));
 }
 
 // Helper: search all databases for a last name, optionally filtered by state/first name
@@ -2904,10 +3489,11 @@ function namedDistrictIndex() {
 // the other words around them, to tell the two apart. A word only matters here if it really is a name in the data.
 const everydayNameWords = new Set(('almond alley angel april arch arena art august bacon badger ball banks bare barrow bass batch bay beach bean bear beard bell belt berry best bill bird black blessing block bloom blue blunt booth borders born bottoms bounds bowling boy brass bravo bridges bridle bright brook brown buck bunch bunker bunting burger burns burrows bush button camp camper cannon carrier carry case cash center champion chance chase cherry chew chip christian church clay click cliff close cloud coffin commons cook cooling coop cotton court crafts crane crank crews cross crow cutter darling dawn day deck deeds den dent derby dew diamond dill dodge doll donate dove duel dye elder english fair fairly fall farmer fee fellows fern field fields figures fine finger flick flood flowers foil foster fox frame french friend frost fry gable gallant gander gates gay gist glass golden good grace grant graves gray green grill grim gross grove grow guardian guest guy hall hammer handy harder harness haste hatch hawk head heap hill hills holy hood hooks hoops hope horn hull hunt hurt ivory joy judge june justice keen keys king kitchens labor lamb lance lands lane lawn lay leek lent lien little lively long longest loop love lovely low luck main major mallow manger mark marsh mast masters may meek miles mills miner minor money moody moon morrow moss muse neighbor new nice nix noble nobles north nutting ocean pace pack page painter parent park parks peck peoples pepper persons petty pike pitcher place plank plumb port post powers price quick quirk ram ransom read ready red rest rice rich rivers rob rod rose rounds rude rue ruff rule rung running rush rushing rye salmon sample seal see self sellers sells sessions settle shake sharp shepherd shields shirts short singer slap small snow space sparks spears spell stack stark steady stern still stone storm story street strong sue summer swallow sweet tip tipping victory vital wall warden ware waters way weeks weld wells west wheat white wilder will wilt windy winter wise wolf wood wooden woods young younger aiken battles bond book counts fire maples means paradise roses stockton thunder vest wait woodside').split(' '));
 
-function parseEmail() {
-    let text = document.getElementById('emailInput').value;
-    if (!text) return alert('Please paste an email');
-
+// The tool's own table pasted back in (the exported CSV, or cells copied from a spreadsheet) is turned into a
+// plain list of targets, one to a line, which is then read like any other list.
+// Returns {text, rewritten}: the text to read, and whether it was converted.
+function prepareTableText(text) {
+    let rewritten = false;
     // Detect pre-formatted patch table data pasted back in
     // Signs: column headers like "var1", "var3", "total patches", or table structure with State/HD/SD/Target columns
     if (/\b(var1|var3|total\s*patches)\b/i.test(text) || /\b(State\s+HD\s+.*Target|State\s+SD\s+.*Target)\b/i.test(text)) {
@@ -2986,61 +3572,13 @@ function parseEmail() {
         }
         if (byColumns.length) {
             text = 'Targets:\n' + byColumns.join('\n');
-            document.getElementById('emailInput').value = text;
+            rewritten = true;
         } else if (cleanedNames.length > 0) {
             text = `${detectedState || ''} Legislators\nTargets:\n` + cleanedNames.join('\n');
-            document.getElementById('emailInput').value = text;
+            rewritten = true;
         }
     }
-
-    pendingAmbiguous = [];
-    resolvedEntries = [];
-
-    readCampaignSettings(text);
-
-    const parsed = extractTargets(text);
-    const found = parsed.found;
-    pendingAmbiguous = parsed.ambiguous;
-    parseNotes = parsed.notes;
-    window._parseNotesForTest = parsed.notes; // Expose for test harness
-    renderParseNotes();
-    // A new email: the "Adjust targets" messages of the last one go
-    const oldReview = document.getElementById('reviewChatMessages');
-    if (oldReview) oldReview.innerHTML = '';
-
-    // Finalize
-    resolvedEntries = found;
-    window._resolvedForTest = found; // Expose for test harness
-    // Clear chat messages from any previous parse
-    const chatMsgs = document.getElementById('chatMessages');
-    if (chatMsgs) chatMsgs.innerHTML = '';
-    
-    if (pendingAmbiguous.length) {
-        // Always show the info panel so the chat is visible
-        const infoEl = document.getElementById('extractedInfo');
-        infoEl.style.display = '';
-        document.getElementById('extractedPatches').textContent = document.getElementById('patchesPerDay').value;
-        document.getElementById('extractedDays').textContent = document.getElementById('campaignDays').value;
-        document.getElementById('extractedTotal').textContent = document.getElementById('totalPatches').textContent;
-        // Show any already-found targets (but don't add to table yet — wait for confirmation)
-        if (found.length) {
-            document.getElementById('targetsList').innerHTML = found.map(t => `<div class="item">✓ ${t.first} ${t.last} (${t.state}) — ${t.title} — ${t.phone}</div>`).join('');
-        } else {
-            document.getElementById('targetsList').innerHTML = '';
-        }
-        showParserChat();
-    } else {
-        finalizeParse(found);
-    }
-}
-
-// Read patches per day and campaign days from the email and put them in the Campaign Settings boxes.
-// A box is only changed when the email gives a figure for it.
-function readCampaignSettings(text) {
-    const s = findCampaignSettings(text);
-    if (s.patches) document.getElementById('patchesPerDay').value = s.patches;
-    if (s.days) document.getElementById('campaignDays').value = s.days;
-    calcTotal();
+    return {text, rewritten};
 }
 
 // Work out patches per day and the number of calling days from the wording of an email.
@@ -3085,11 +3623,35 @@ function findCampaignSettings(text) {
 
     // Patches per day: the first figure in front of "patches" ("50 patches", "40 phone patches", "25 patch-throughs")
     let patches = null;
+    // A figure worded as a total ("500 patches total", "a total of 500 patches", "the budget covers 1,500 patches"),
+    // or too large to be meant per office per day, is passed over when the email also gives an ordinary figure:
+    //   alsoTotal / usedFigure   the total that was passed over, and the figure that was taken instead
+    //   asTotal                  the email gives nothing but a total: it goes into the box as it always has, and the
+    //                            conversation says that the box holds patches per office per day
+    let asTotal = null, alsoTotal = null, usedFigure = null, chosen = null, firstTotal = null;
     const patchRe = new RegExp(NUM + '[\\s-]*(?:(?:phone|live|completed|successful|connected)[\\s-]+)?patch(?:es|[\\s-]?throughs?|[\\s-]?calls?)(?![a-z])', 'gi');
     for (const m of text.matchAll(patchRe)) {
         const v = parseNum(m[1]);
-        if (v && v >= 1) { patches = Math.round(v); break; }
+        if (!(v && v >= 1)) continue;
+        // Is the figure worded as a total? Only the words right around it count, inside its own sentence.
+        const after = text.substring(m.index + m[0].length, m.index + m[0].length + 48).split(/[.!?;\n]/)[0];
+        const before = text.substring(Math.max(0, m.index - 60), m.index).split(/[.!?;\n]/).pop();
+        const perDay = /^\s*(?:(?:per|a|an|each|every|\/)\s*(?:office|target|member|legislator|line)\s*,?\s*)?(?:(?:per|a|each|every|\/)\s*day\b|daily\b)/i.test(after);
+        const perOffice = /^\s*(?:(?:per|a|an|each|every|\/)\s*(?:office|target|member|legislator|line|district)\b|each\b|apiece\b)/i.test(after);
+        // ("120 patches per office in total" is one too: a total for each office, not what it gets per day)
+        const totalAfter = after.match(/^\s*[,(]?\s*(?:(?:per|a|an|each|every|\/)\s*(?:office|target|member|legislator|line|district)\s*,?\s*)?(?:in\s+total|total|overall|altogether|all\s+told|in\s+all|combined)\b/i);
+        const totalBefore = before.match(/\b(?:total\s+of|totall?ing)\s+(?:(?:about|around|roughly|approximately|up\s+to)\s+)?$/i);
+        const budget = /\bbudget\w*\s+(?:(?:is|was|has\s+been)\s+)?(?:(?:approved|set|good)\s+)?(?:for|of|covers?|allows?(?:\s+for)?|includes?|is|at)\s+(?:(?:about|around|roughly|approximately|up\s+to|a\s+total\s+of)\s+)?$/i.test(before);
+        const n = Math.round(v), said = m[0].trim().replace(/\s+/g, ' ');
+        if (!perDay && (totalAfter || totalBefore || (!perOffice && (budget || n >= 300)))) {
+            if (!firstTotal) firstTotal = {n, said: [totalBefore ? totalBefore[0].trim() : '', said, totalAfter ? totalAfter[0].replace(/^[\s,(]+/, '') : ''].filter(Boolean).join(' ').replace(/\s+/g, ' ')};
+        } else if (!chosen) chosen = {n, said};
     }
+    // The first figure that is not worded as a total goes into the box ("Budget is approved for 500 patches total.
+    // ... 50 patches per office, 2 days" used to put 500 in). When every figure is worded as a total, the first one
+    // goes in, as it always has, and asTotal says so.
+    if (chosen) { patches = chosen.n; if (firstTotal) { alsoTotal = firstTotal.said; usedFigure = chosen.said; } }
+    else if (firstTotal) { patches = firstTotal.n; asTotal = firstTotal.said; }
 
     // Days: a figure in front of "days" or "weeks" ("2 days", "5-day", "3 business days", "2 weeks", "two-week").
     // What the words around it say decides whether it is how long the calls run:
@@ -3142,14 +3704,16 @@ function findCampaignSettings(text) {
     else if (first['weeks-weak'] !== undefined) days = first['weeks-weak'] * 5;
     else if (first['days-weak'] !== undefined) days = first['days-weak'];
     if (days !== null) days = Math.max(1, Math.round(days));
-    return {patches, days};
+    return {patches, days, asTotal, alsoTotal, usedFigure};
 }
 
 // Find the targets named in a piece of text. Returns the people found, the names that need a question, and notes
 // about anything that looked like a target but could not be placed (so it is shown, not silently dropped).
 // It only reads: nothing on the page is changed here, so the email reader and the "Adjust targets" box can both use it.
-// opts.stateLevel: the list being built already holds state legislators (the "Adjust targets" box passes this, so
-// "Sen. Young (IN)" typed there is asked about instead of being taken for the member of Congress).
+// opts.stateLevel: the list being built already holds state legislators (the conversation passes this for a
+// typed line, so "Sen. Young (IN)" typed there is asked about instead of being taken for the member of Congress).
+// opts.typed: one line typed into the conversation. A capitalised name on it that matches nobody is reported,
+// as it is in a list under "Targets:".
 function extractTargets(text, opts) {
     // "NV AD-7", or "AD 12" in an email about an Assembly: an Assembly District is what this tool calls HD. (The
     // same length, so every position in the email stays where it was.)
@@ -3174,6 +3738,7 @@ function extractTargets(text, opts) {
     function lineOf(pos) { let lo = 0, hi = lineStarts.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (lineStarts[mid] <= pos) lo = mid; else hi = mid - 1; } return lo; }
     // add the members a district code stands for; with no name written next to the code, remember its line
     function addByCode(entry, pos, named, end) {
+        entry._at = pos;
         const isNew = addIfNew(entry);
         // (in "Targets: PA-03" the word in front of the code is a heading, not somebody's name)
         const hasName = !!named && String(named).split(/\s+/).some(w => { const k = stripA(w).replace(/[.,]/g, ''); return names.last.has(k) || names.first.has(k); });
@@ -3195,6 +3760,8 @@ function extractTargets(text, opts) {
     let resolvedNow = [];         // the people the piece being read turned out to name (new on the list or not)
     function addIfNew(entry) {
         if (entry.ghost) return false;       // somebody who left is never added
+        // where in the email: the conversation lists the targets in the order the email names them
+        if (entry._at === undefined && pieceNow) entry._at = pieceNow.start;
         const key = personKey(entry);
         resolvedNow.push(entry);
         if (!alreadyFound.has(key)) {
@@ -3625,11 +4192,12 @@ function extractTargets(text, opts) {
 
     // 1. Nicknames (AOC, etc.)
     for (let nick in nicknames) {
-        if (new RegExp('\\b' + nick + '\\b', 'i').test(text)) {
+        const nickAt = text.search(new RegExp('\\b' + nick + '\\b', 'i'));
+        if (nickAt !== -1) {
             const n = nicknames[nick];
             if (n.type === 'house' && house[n.st]) {
                 const rep = house[n.st].find(h => h.d === n.d);
-                if (rep && !isVacant(rep)) addIfNew(houseEntry(n.st, rep));
+                if (rep && !isVacant(rep)) addIfNew(Object.assign(houseEntry(n.st, rep), {_at: nickAt}));
             }
         }
     }
@@ -3920,7 +4488,7 @@ function extractTargets(text, opts) {
     atLargeHits.sort((a, b) => a.at - b.at).forEach(h => {
         const rep = atLargeSeat(h.st);
         if (!rep) return;
-        if (isVacant(rep)) vacantNote(`${h.st}-AL`); else addIfNew(houseEntry(h.st, rep));
+        if (isVacant(rep)) vacantNote(`${h.st}-AL`); else addIfNew(Object.assign(houseEntry(h.st, rep), {_at: h.at}));
     });
 
     // 3.5 Alphanumeric district codes: "MN 13A", "MN-13A", "MN 13A Demuth", "13A Demuth"
@@ -3943,7 +4511,7 @@ function extractTargets(text, opts) {
                 const filtered = membersNamed(legs, nm, x => x);
                 if (filtered.length) legs = filtered;
             }
-            legs.forEach(leg => { if (isVacant(leg)) vacantNote(`${st} ${dist}`); else addIfNew(legEntry(key, leg)); });
+            legs.forEach(leg => { if (isVacant(leg)) vacantNote(`${st} ${dist}`); else addIfNew(Object.assign(legEntry(key, leg), {_at: m.index})); });
         }
     }
     // Pattern B: Bare alphanumeric district + name (e.g. "13A Demuth")
@@ -3955,7 +4523,7 @@ function extractTargets(text, opts) {
                 l.l.toLowerCase() === nameHint.toLowerCase() || l.f.toLowerCase() === nameHint.toLowerCase() ||
                 l.l.toLowerCase().startsWith(nameHint.toLowerCase()) || l.f.toLowerCase().startsWith(nameHint.toLowerCase())
             ));
-            legs.forEach(leg => addIfNew(legEntry(key, leg)));
+            legs.forEach(leg => addIfNew(Object.assign(legEntry(key, leg), {_at: m.index})));
         }
     }
 
@@ -3980,6 +4548,9 @@ function extractTargets(text, opts) {
         }
         for (const m of s.matchAll(houseCodeRe)) { const hit = houseCodeAt(m, s); if (hit && hit !== 'prose') return true; }
         for (const m of s.matchAll(/\b([A-Z]{2})-AL\b/gi)) if (atLargeSeat(m[1].toUpperCase())) return true;
+        // "ND At-Large", "Vermont At-Large" (the member is on the list already; this used to add "No match for ...")
+        for (const m of s.matchAll(/\b([A-Z]{2})(?:'s|\u2019s)?[ \t]+at[- \t]large\b/gi)) if (m[1] === m[1].toUpperCase() && atLargeSeat(m[1])) return true;
+        if (/\bat[-\s]large\b/i.test(s)) for (const [name, abbr] of fullStateEntries) { if (atLargeSeat(abbr) && new RegExp('\\b' + name.replace(/ /g, '\\s+') + "(?:'s|\u2019s)?\\s+at[-\\s]large\\b", 'i').test(s)) return true; }
         for (const m of s.matchAll(/\b([A-Z]{2})[-\s]?(\d{1,3}[A-Za-z])\b/gi)) {
             const st = m[1].toUpperCase(), d = normDist(m[2]);
             if (/^(SH|SS|HD|SD)$/.test(st)) continue;
@@ -4143,13 +4714,16 @@ function extractTargets(text, opts) {
         // Below a sign-off comes the signature: name, job title, organisation, phone. Those lines are not read as a
         // list. A line there still counts when it plainly names a target (see the loop at the end of this
         // function), and a forwarded email below the signature is read as usual.
-        let hitSignoff = false;
+        let hitSignoff = false, pastClose = false;
         const filtered = [], filteredNos = [];
         lines.forEach((line, i) => {
-            if (line === FWD) { hitSignoff = false; return; }
+            if (line === FWD) { hitSignoff = false; pastClose = false; return; }
             if (hitSignoff) { afterSignoffLines.push(line); afterSignoffNos.push(lineNos[i]); return; }
             // Sign-off must be a short standalone line (not "John Best" or "Best practices")
             if (isSignoffLine(line)) { hitSignoff = true; return; }
+            // (under "Thanks!" comes the signature: read as usual, but its lines are never reported as "no match")
+            if (isClosing(line) || closingWithNameRe.test(line)) pastClose = true;
+            if (pastClose) quietLines.add(filtered.length);
             filtered.push(line); filteredNos.push(lineNos[i]);
         });
         targetSectionLines = filtered; targetSectionNos = filteredNos;
@@ -4293,6 +4867,7 @@ function extractTargets(text, opts) {
     let persistentLevel = null; // ...and whether that target was a member of Congress ('fed') or a state legislator ('state')
     let persistentNamed = false; // the piece that gave the state named a target too ("CA Padilla", not "CA:")
     let persistentLine = -1;    // ...and the line it was on
+    let persistentHeadingOpen = false;   // the lines being read are a list under a heading ("Texas House:", "Senate targets:")
 
     const skipWords = new Set(['targets','target','patches','patch','per','office','day','days','the','and','for','with','from','our','that','this','will','are','have','has','not','but','all','can','would','about','also','senator','sen','rep','representative','state','house','senate','member','district','call','calling','congressman','congresswoman','congressmember','congressional','delegate','assembly','assemblyman','assemblywoman','assemblymember','legislator','leg','federal','chamber','upper','lower','general','us','plan','launch','launching','monday','tuesday','wednesday','thursday','friday','saturday','sunday','week','weeks','hopefully','hope','once','here','there','get','got','need','know','going','want','review','reviewed','support','draft','drafting','script','bill','letter','testimony','editorial','branded','collection','documents','related','assistance','started','anything','else','morning','afternoon','evening','back','quickly','much','very','just','really','great','good','your','they','them','their','been','being','were','could','should','more','some','other','than','legal','end','may','new','way','work','working','making','make','total','generated','april','january','february','march','june','july','august','september','october','november','december','democratic','democrat','republican','legislators','representatives','senators','name','arizona','california','colorado','connecticut','florida','illinois','indiana','iowa','kansas','kentucky','louisiana','maine','maryland','massachusetts','michigan','minnesota','mississippi','missouri','nebraska','jersey','mexico','york','carolina','dakota','ohio','oklahoma','oregon','pennsylvania','island','tennessee','texas','utah','vermont','wisconsin','wyoming','north','south','west','county','speaker','majority','minority','whip','leader','president','tem','tempore','pres','maj','min','ldr','asst','assistant','deputy','pro','floor']);
     // Titles in front of a name. Each one starts a new name ("Sen. Collins and Sen. Tillis", "Reps. Sykes and Ryan").
@@ -4634,6 +5209,7 @@ function extractTargets(text, opts) {
                 persistentChamberGeneric = null;
                 if (houseWord) persistentChamberHint = stateLeg[`${stateHint}-SH`] ? 'SH' : 'US-HOUSE';
                 else if (senateWord) persistentChamberHint = stateLeg[`${stateHint}-SS`] ? 'SS' : 'US-SEN';
+                persistentHeadingOpen = true;
                 return; // Header line, not a name
             }
             // A heading with no state ("House targets:", "Targets:") starts a new section: the state of the last
@@ -4645,6 +5221,7 @@ function extractTargets(text, opts) {
                 persistentLevel = null;
                 persistentChamberHint = null;
                 persistentChamberGeneric = houseWord ? 'house' : (senateWord ? 'senate' : null);
+                persistentHeadingOpen = true;
                 return;
             }
         }
@@ -4722,14 +5299,22 @@ function extractTargets(text, opts) {
                 const d = normDist(dm[1] || dm[2]), key = `${stateHint}-${chamberHint}`;
                 const legs = (stateHint && (chamberHint === 'SH' || chamberHint === 'SS') && stateLeg[key]) ? stateLeg[key].filter(l => l.d.toUpperCase() === d) : [];
                 if (legs.length) legs.forEach(leg => { if (isVacant(leg)) vacantNote(`${stateHint} ${chamberHint === 'SH' ? 'HD' : 'SD'}-${d}`); else addIfNew(legEntry(key, leg)); });
-                else if (info.inTargets) addNote(`"${chunk.trim()}" needs its state and chamber: write it as, for example, "WA HD-27" or "WA SD-27".`);
+                else if (info.inTargets || info.typed) addNote(`"${chunk.trim()}" needs its state and chamber: write it as, for example, "WA HD-27" or "WA SD-27".`);
             }
             return;
         }
         if (info.ownSignalOnly && !(stateInChunk || toks.some(t => t.kind === 'title') || info.clearTarget)) return;
 
-        // A district code that names a real seat: the code has already put the member on the list
-        if (hasRealCode(chunkTrimmed)) return;
+        // A district code that names a real seat: the code has already put the member on the list. What is joined
+        // to it by "and" is another target: "Sen. King and OH-13", "OH-13 Sykes and Landsman" and "Collins and
+        // ME-02" used to lose the name without a word.
+        if (hasRealCode(chunkTrimmed)) {
+            const sides = info.sideOf ? [] : chunk.split(/\s+(?:and|&|plus)\s+/i);
+            if (sides.length > 1) sides.forEach(side => {
+                if (side.trim() && !hasRealCode(side.replace(/\([^)]*\)/g, m => ' '.repeat(m.length)))) processChunk(side, aggressive, Object.assign({}, info, {sideOf: true, noLead: true}));
+            });
+            return;
+        }
 
         // A district written with the name: "(AR-01)", "(HD-80)", "(R - District 96, Catawba)", "| NC-02 |", "CD-5 Gooden"
         const detail = parenText + ' ' + (chunkNoParens.includes('|') ? chunkNoParens.substring(chunkNoParens.indexOf('|')) : '') + ' ' + ((chunkNoParens.match(/\b(?:CD|district|dist\.?)[-\s#]*\d{1,3}[A-Za-z]?\b/gi) || []).join(' '));
@@ -5039,11 +5624,14 @@ function extractTargets(text, opts) {
             return;
         }
         // Say so when something that reads like a name matched nobody (it used to vanish without a word):
-        // a name with a title anywhere, any other name only in the list of targets and only when nothing else on
-        // the piece matched.
-        if (info.inTargets || missed.some(g => g.titled)) {
+        // a name with a title anywhere, any other name only in a list of targets and only when nothing else on
+        // the piece matched. A list of targets is what stands under "Targets:", under a heading that opens a list
+        // ("Texas House: Smith, Jones" used to drop Smith without a word), or one line typed into the conversation.
+        const inList = info.inTargets || (aggressive && !info.quiet && !info.ownSignalOnly && (info.typed || persistentHeadingOpen));
+        if (sentencePiece) persistentHeadingOpen = false;      // a sentence ends the list under a heading
+        if (inList || missed.some(g => g.titled)) {
             missed.forEach(g => {
-                const nameLike = g.toks.every(t => t.cap) && g.words.length <= 3 && (g.titled || (info.inTargets && !anyDone));
+                const nameLike = g.toks.every(t => t.cap) && g.words.length <= 3 && (g.titled || (inList && !anyDone));
                 if (!nameLike) return;
                 if (!g.titled && toks.some(t => !t.cap && notAName(t) && !remarkWords.has(t.lw))) return;   // part of a sentence
                 const where = stateHint ? (inherited ? ` (looked in ${stateHint} and among members of Congress)` : ` in ${stateHint}`) : '';
@@ -5054,8 +5642,8 @@ function extractTargets(text, opts) {
 
     // Process target section chunks aggressively
     for (let ci = 0; ci < targetChunks.length; ci++) {
-        if (targetChunkResetIndices.has(ci)) { persistentStateHint = null; persistentFromHeading = false; persistentWeak = false; persistentLevel = null; persistentNamed = false; persistentChamberHint = null; persistentChamberGeneric = null; }
-        readPiece(targetChunks[ci].text, targetChunks[ci].lineNo, true, {listHead: targetChunks[ci].listHead, inTargets: hasTargetSection && !targetChunks[ci].quiet, lineNo: targetChunks[ci].lineNo});
+        if (targetChunkResetIndices.has(ci)) { persistentStateHint = null; persistentFromHeading = false; persistentWeak = false; persistentLevel = null; persistentNamed = false; persistentChamberHint = null; persistentChamberGeneric = null; persistentHeadingOpen = false; }
+        readPiece(targetChunks[ci].text, targetChunks[ci].lineNo, true, {listHead: targetChunks[ci].listHead, inTargets: hasTargetSection && !targetChunks[ci].quiet, quiet: !!targetChunks[ci].quiet, typed: !!(opts && opts.typed), lineNo: targetChunks[ci].lineNo});
     }
     // Process other lines conservatively
     for (let oi = 0; oi < otherLines.length; oi++) {
@@ -5082,6 +5670,7 @@ function extractTargets(text, opts) {
             persistentNamed = false;
             persistentChamberHint = null;
             persistentChamberGeneric = null;
+            persistentHeadingOpen = false;
             forceAggressive = true;
         }
         // "Also need from FL:": strip prefix but keep state hint from inline state
@@ -5096,7 +5685,7 @@ function extractTargets(text, opts) {
     // piece with a title or a state code in it, or a line that is nothing but the name of a legislator who cannot
     // be mistaken for the person signing ("Collins", "Susan Collins"). The signature itself stays out.
     if (afterSignoffLines.length) {
-        persistentStateHint = null; persistentFromHeading = false; persistentWeak = false; persistentLevel = null; persistentNamed = false; persistentChamberHint = null; persistentChamberGeneric = null;
+        persistentStateHint = null; persistentFromHeading = false; persistentWeak = false; persistentLevel = null; persistentNamed = false; persistentChamberHint = null; persistentChamberGeneric = null; persistentHeadingOpen = false;
         afterSignoffLines.forEach((line, ai) => {
             const cl = line.replace(/^\s*\d+[\.\)]\s*/, '').replace(/^\s*[-*\u2022]\s+/, '');
             const clear = isNameOnly(cl) && isClearlyTarget(cl);
@@ -5166,7 +5755,10 @@ function fixFlops() {
 // ============================================================
 // MANUAL ADD
 // ============================================================
-function addManual() {
+function getDays() { return parseInt(document.getElementById('campaignDays').value) || 0; }
+
+// force: add even though somebody with that name and phone is in the table already
+function addManual(force) {
     const st = document.getElementById('manState').value.toUpperCase();
     const dist = document.getElementById('manDist').value;
     const target = document.getElementById('manTarget').value;
@@ -5177,12 +5769,18 @@ function addManual() {
     const phone = document.getElementById('manPhone').value;
     const goal = document.getElementById('manGoal').value || getGoal();
     const total = document.getElementById('manTotal').value || getTotal();
+    const msg = document.getElementById('manualMsg');
+    const show = html => { if (msg) { msg.innerHTML = html; msg.hidden = !html; } };
 
-    if (!f || !l) return alert('Need at least First and Last name');
+    if (!f || !l) { show('A first name and a last name are needed.'); return; }
 
     const isDupe = entries.some(e => e.first === f && e.last === l && e.phone === phone);
-    if (isDupe && !confirm(`${f} ${l} is already in the table. Add anyway?`)) return;
-
+    if (isDupe && !force) {
+        show(`${esc(f)} ${esc(l)} is already in the table. <button type="button" class="btn btn-small" onclick="addManual(true)">Add anyway</button>`);
+        return;
+    }
+    show('');
+    saveUndo(`adding ${f} ${l} by hand`);
     entries.push({
         state: st,
         distNum: dist,
@@ -5199,6 +5797,15 @@ function addManual() {
 
     ['manState','manDist','manTarget','manFirst','manLast','manTitle','manPronun','manPhone','manGoal','manTotal'].forEach(id => document.getElementById(id).value = '');
     render();
+    tell(`<p>✓ Added ${esc(f)} ${esc(l)} to the table by hand. ${esc(tableSummary())}</p>`, 'resolved');
+}
+// Put what is known about somebody into the boxes of "Add a target by hand" (nothing is added until the button is used)
+function prefillManual(p) {
+    const set = (id, v) => { const el = document.getElementById(id); if (el && v !== undefined && v !== null) el.value = String(v).slice(0, 120); };
+    set('manState', String(p.state || '').toUpperCase().slice(0, 2)); set('manDist', p.district); set('manTarget', p.target);
+    set('manFirst', p.first); set('manLast', p.last); set('manTitle', p.title); set('manPhone', p.phone);
+    const card = document.getElementById('manState').closest('.card');
+    if (card) { card.classList.remove('collapsed'); if (card.scrollIntoView) card.scrollIntoView({block: 'nearest'}); }
 }
 
 // ============================================================
@@ -5207,6 +5814,9 @@ function addManual() {
 function render() {
     fixFlops();
     document.getElementById('count').textContent = entries.length;
+    const word = document.getElementById('countWord');
+    if (word) word.textContent = entries.length === 1 ? 'entry' : 'entries';
+    updateTableSum();
     const tbody = document.getElementById('tbody');
     const hasFlop = entries.some(e => e.flop);
     // Update header
@@ -5234,30 +5844,51 @@ function render() {
     }
     const colSpan = 11 + (hasFlop ? 1 : 0) + (showPartyColumn ? 1 : 0);
     if (!entries.length) {
-        tbody.innerHTML = `<tr><td colspan="${colSpan}" class="empty-state">No entries yet — parse an email or add manually</td></tr>`;
+        // (after "Clear table" the rows can be put back from here)
+        const back = undoState && undoState.entries.length ? `<br><button type="button" class="link-btn" onclick="undoLast()">Put the ${undoState.entries.length} ${undoState.entries.length === 1 ? 'row' : 'rows'} back</button>` : '';
+        tbody.innerHTML = `<tr><td colspan="${colSpan}" class="empty-state">Nothing here yet. Paste an email in the conversation, or add a target by hand below.${back}</td></tr>`;
         return;
     }
     tbody.innerHTML = entries.map((e, i) => `
         <tr>
-            <td><input type="text" value="${esc(e.state)}" onchange="entries[${i}].state=this.value" style="width:36px;text-align:center;"></td>
-            <td><input type="text" value="${esc(e.distNum || '')}" onchange="entries[${i}].distNum=this.value" style="width:40px;text-align:center;"></td>
-            <td><input type="text" value="${esc(e.target)}" onchange="entries[${i}].target=this.value" style="width:64px;"></td>
-            ${hasFlop ? `<td><input type="text" value="${esc(e.flop || '')}" onchange="entries[${i}].flop=this.value;entries[${i}].seat=this.value" style="width:36px;text-align:center;"></td>` : ''}
-            <td><input type="text" value="${esc(e.first)}" onchange="entries[${i}].first=this.value"></td>
-            <td><input type="text" value="${esc(e.last)}" onchange="entries[${i}].last=this.value"></td>
-            ${showPartyColumn ? `<td><input type="text" value="${esc(e.party || '')}" onchange="entries[${i}].party=this.value" style="width:30px;text-align:center;"></td>` : ''}
-            <td><input type="text" value="${esc(e.title)}" onchange="entries[${i}].title=this.value"></td>
-            <td><input type="text" value="${esc(e.pronunciation)}" onchange="entries[${i}].pronunciation=this.value" placeholder="—"></td>
-            <td><input type="text" value="${esc(e.phone)}" onchange="entries[${i}].phone=this.value" style="width:120px;"></td>
+            <td><input type="text" value="${esc(e.state)}" onchange="entries[${i}].state=this.value" style="width:36px;min-width:36px;text-align:center;"></td>
+            <td><input type="text" value="${esc(e.distNum || '')}" onchange="entries[${i}].distNum=this.value" style="width:40px;min-width:40px;text-align:center;"></td>
+            <td><input type="text" value="${esc(e.target)}" onchange="entries[${i}].target=this.value" style="width:62px;min-width:62px;"></td>
+            ${hasFlop ? `<td><input type="text" value="${esc(e.flop || '')}" onchange="entries[${i}].flop=this.value;entries[${i}].seat=this.value" style="width:36px;min-width:36px;text-align:center;"></td>` : ''}
+            <td><input type="text" class="c-first" value="${esc(e.first)}" onchange="entries[${i}].first=this.value"></td>
+            <td><input type="text" class="c-last" value="${esc(e.last)}" onchange="entries[${i}].last=this.value"></td>
+            ${showPartyColumn ? `<td><input type="text" value="${esc(e.party || '')}" onchange="entries[${i}].party=this.value" style="width:30px;min-width:30px;text-align:center;"></td>` : ''}
+            <td><input type="text" class="c-title" value="${esc(e.title)}" onchange="entries[${i}].title=this.value"></td>
+            <td><input type="text" class="c-pron" value="${esc(e.pronunciation)}" onchange="entries[${i}].pronunciation=this.value" placeholder="—"></td>
+            <td><input type="text" class="c-phone" value="${esc(e.phone)}" onchange="entries[${i}].phone=this.value"></td>
             <td><input type="number" value="${esc(e.goal)}" onchange="entries[${i}].goal=this.value"></td>
-            <td><input type="number" value="${esc(e.total)}" onchange="entries[${i}].total=this.value"></td>
-            <td><button class="delete-btn" onclick="entries.splice(${i},1);render()">Remove</button></td>
+            <td><input type="number" value="${esc(e.total)}" onchange="entries[${i}].total=this.value;updateTableSum()"></td>
+            <td><button type="button" class="delete-btn" onclick="removeRow(${i})" title="Remove ${esc(e.first)} ${esc(e.last)}" aria-label="Remove ${esc(e.first)} ${esc(e.last)}"><span class="word">Remove</span><span class="x" aria-hidden="true">\u2715</span></button></td>
         </tr>
     `).join('');
 }
+// The line next to the count: the patches of every row added up
+function updateTableSum() {
+    const el = document.getElementById('tableSum');
+    if (!el) return;
+    const sum = entries.reduce((s, e) => s + (parseFloat(e.total) || 0), 0);
+    el.textContent = entries.length ? `${sum.toLocaleString('en-US')} patches in all` : '';
+}
+function removeRow(i) {
+    if (!entries[i]) return;
+    saveUndo(`removing ${entries[i].first} ${entries[i].last} from the table`);
+    entries.splice(i, 1);
+    render();
+}
 
 function clearAll() {
-    if (confirm('Clear all entries?')) { entries = []; render(); document.getElementById('extractedInfo').style.display='none'; updateVacancyInfo([]); }
+    if (!entries.length) { tell('<p class="muted">The table is already empty.</p>'); return; }
+    const n = entries.length;
+    saveUndo(`clearing the table (${n} ${n === 1 ? 'row' : 'rows'})`);
+    entries = [];
+    render();
+    updateVacancyInfo([]);
+    tell(`<p>Table cleared: ${n} ${n === 1 ? 'row' : 'rows'} removed.</p>` + btnRow(actBtn(`Put ${n === 1 ? 'it' : 'them'} back`, () => undoLast(), 'undo-btn')));
 }
 
 let showPartyColumn = false;
@@ -5270,8 +5901,8 @@ function togglePartyColumn() {
 // ============================================================
 // CSV EXPORT
 // ============================================================
-function exportCSV() {
-    if (!entries.length) return alert('No entries to export');
+// The table as CSV text, one block for each kind of target
+function buildCSV() {
     fixFlops();
     const p = showPartyColumn; // shorthand
 
@@ -5337,21 +5968,104 @@ function exportCSV() {
         csv += row(['state', 'target', 'first name', 'last name', ...partyH, ...tailH]);
         others.forEach(e => { csv += row([e.state, e.target, e.first, e.last, ...partyV(e), ...tail(e)]); });
     }
-
-    const bom = '\uFEFF';
-    const blob = new Blob([bom + csv], {type: 'text/csv;charset=utf-8'});
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
+    return csv;
+}
+// force: export the table as it is, although targets are still waiting on the list
+function exportCSV(force) {
+    if (!entries.length) {
+        const waiting = pendingList().length;
+        tell(waiting ? `<p>The table is empty: ${waiting} ${waiting === 1 ? 'target is' : 'targets are'} read but not in it yet.</p>` + btnRow(actBtn(`Add ${waiting === 1 ? 'it' : 'them'}, then export`, () => { confirmAddTargets(); exportCSV(true); }, 'primary'))
+            : '<p>There is nothing to export yet: the table is empty.</p>');
+        return;
+    }
+    const waiting = pendingList().length;
+    if (waiting && !force) {
+        tell(`<p>${waiting} ${waiting === 1 ? 'target is' : 'targets are'} read but not in the table yet.</p>` +
+            btnRow(actBtn(`Add ${waiting === 1 ? 'it' : 'them'}, then export`, () => { confirmAddTargets(); exportCSV(true); }, 'primary') + actBtn('Export the table as it is', () => exportCSV(true))));
+        return;
+    }
+    const csv = buildCSV();
     // Date in the file name is the local date (toISOString is UTC, so an evening export was dated tomorrow)
     const now = new Date();
     const pad2 = n => String(n).padStart(2, '0');
-    a.download = `patch_table_${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}.csv`;
+    const name = `patch_table_${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}.csv`;
+    saveFile(name, '\uFEFF' + csv, 'text/csv;charset=utf-8');
+    tell(`<p>✓ Exported ${entries.length} ${entries.length === 1 ? 'entry' : 'entries'} as ${esc(name)}.</p>`, 'resolved');
+}
+// Hand a file to the user: a download, or through the page this one is shown in when that page offers it
+function saveFile(name, text, mime) {
+    if (hostPage.can.download) { hostSend({type: 'download', name, mime, text}); return; }
+    const blob = new Blob([text], {type: mime});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
     a.click();
     URL.revokeObjectURL(url);
 }
 
+// ============================================================
+// INSIDE ANOTHER PAGE
+// ============================================================
+// The tool can be shown inside another page (in a frame). Opened on its own, nothing in this section does anything.
+// A page that shows it can offer two things, by posting this message to the frame once the tool has said it is
+// ready ({source: 'patch-table', type: 'ready'}):
+//     {source: 'patch-table-host', type: 'hello', can: {lookup: true, download: true}}
+//   lookup    the host can look a question up on the web. The tool then offers "Look up ... online" where a name
+//             matches nobody on file. It posts {source: 'patch-table', type: 'lookup', id, question} and waits for
+//             {source: 'patch-table-host', type: 'result', id, text, person}. person is optional:
+//             {state, district, target, first, last, title, phone}, used to fill in "Add a target by hand".
+//   download  the host saves files for the user. Export then posts {source: 'patch-table', type: 'download', name,
+//             mime, text} instead of starting a download itself (a framed page is often not allowed to).
+// Only messages from the page that frames the tool are listened to. Whatever comes back is shown as plain text:
+// nothing the host sends is run, and nothing is put into the page as HTML.
+const hostPage = {can: {}, waiting: {}, seq: 0, origin: '*'};
+function hostSend(msg) {
+    msg.source = 'patch-table';
+    try { window.parent.postMessage(msg, hostPage.origin); } catch (e) { /* the host went away */ }
+}
+function hostAsk(type, payload, timeoutMs) {
+    return new Promise(resolve => {
+        const id = ++hostPage.seq;
+        hostPage.waiting[id] = resolve;
+        hostSend(Object.assign({type, id}, payload));
+        setTimeout(() => { if (hostPage.waiting[id]) { delete hostPage.waiting[id]; resolve({error: 'no answer'}); } }, timeoutMs || 90000);
+    });
+}
+window.addEventListener('message', ev => {
+    const d = ev.data;
+    if (!d || typeof d !== 'object' || d.source !== 'patch-table-host' || window.parent === window || ev.source !== window.parent) return;
+    if (d.type === 'hello') {
+        const had = hostPage.can.lookup;
+        hostPage.can = {lookup: !!(d.can && d.can.lookup), download: !!(d.can && d.can.download)};
+        hostPage.origin = (ev.origin && ev.origin !== 'null') ? ev.origin : '*';
+        if (hostPage.can.lookup && !had) addMsg('system muted', 'This copy can look names up online: where I have no match, a button offers it.');
+    } else if (d.type === 'result' && hostPage.waiting[d.id]) {
+        const done = hostPage.waiting[d.id];
+        delete hostPage.waiting[d.id];
+        done(d);
+    }
+});
+if (window.parent !== window) hostSend({type: 'ready', version: 1});
+// Ask the host to look somebody up on the web, and show what it says
+function lookupOnline(name) {
+    if (!hostPage.can.lookup) { say(`<p>This copy of the tool is not connected to the web. I can only check names against my own list (last updated ${esc(longDate(DATA_REFRESHED))}).</p>`); return; }
+    const wait = addMsg('system muted', `Looking up "${esc(name)}" online…`);
+    const question = `Who is "${name}" among current members of the US Congress or a US state legislature? Give the full name, the office (US Senate, US House district, or state chamber and district), the state, the party, and the office phone number, with the source.`;
+    hostAsk('lookup', {question, name}).then(res => {
+        wait.remove();
+        const text = res && !res.error && typeof res.text === 'string' ? res.text.trim().slice(0, 4000) : '';
+        if (!text) { say(`<p>The online lookup for "${esc(name)}" did not come back with an answer.</p>`); return; }
+        const person = res.person && typeof res.person === 'object' ? res.person : null;
+        say(`<p><b>From the web</b>, for "${esc(name)}". Check it before you rely on it:</p><div class="web-answer">${esc(text)}</div>` +
+            (person ? btnRow(actBtn('Put this in "Add a target by hand"', () => prefillManual(person))) : ''));
+    });
+}
+
+// ---- Start
 calcTotal();
+initComposer();
+welcome();
 </script>
 </body>
 </html>
