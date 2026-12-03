@@ -2541,6 +2541,10 @@ function parseEmail() {
 
     // 3. US House district codes: CA-11, NY-14, FL-26
     // Also catches patterns like "FL 26 mario" or "FL-26 Diaz-Balart"
+    // State codes that are also everyday words, and what follows a number when it is part of a sentence
+    // ("in 2 weeks", "in 2-3 days", "in 5 business days", "or 2 more", "in 3 states"). Used in the loop below.
+    const proseWordRe = /^(IN|OR|ME|OK|HI|OH)$/;
+    const proseAfterNumberRe = /^(?:\.\d+)?\+?(?:[-–]\d+(?:\.\d+)?|\s+(?:to|or|and)\s+\d+(?:\.\d+)?)?\s*(?:(?:more|full|extra|additional|business|working|calendar|key|different|separate|other|new|short|long|whole|consecutive|straight)\s+)?(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|nights?|weeks?|wks?|months?|years?|yrs?|times?|more|of|states|districts|offices|rounds|phases|waves|batches|targets|members|names|people|others|options|scripts|versions|parts|groups|steps|places|areas|markets|counties|seats)\b/i;
     for (let m of cleanText.matchAll(/\b([A-Z]{2})[-\s]?(\d{1,2})\b/gi)) {
         const st = m[1].toUpperCase(), dist = m[2];
         const distNorm = String(parseInt(dist)); // strip leading zeros: "04" → "4"
@@ -2562,6 +2566,22 @@ function parseEmail() {
         if (house[st]) {
             const rep = house[st].find(h => h.d === distNorm);
             if (rep) {
+                // Skip an everyday word that is also a state code when it is plainly part of a sentence:
+                // "in 2 weeks", "in 5 days", "1 or 2 days", "give me 2 more days", "OK 3 days works".
+                // Only for these six words, only when a space (not a hyphen) separates word and number, and only
+                // when a time or quantity word follows the number, or a lower-case "or" sits between two numbers
+                // ("1 or 2"). A real code is followed by a name, a comma or the end of the line, and "IN-5" is
+                // never skipped. The match is also kept when that member is named anywhere in the email.
+                if (proseWordRe.test(st) && /^[A-Za-z]{2}\s/.test(m[0])) {
+                    const rest = cleanText.substring(m.index + m[0].length, m.index + m[0].length + 60);
+                    const orBetweenNumbers = m[1] === 'or' && /\d\s+$/.test(cleanText.substring(Math.max(0, m.index - 4), m.index));
+                    if (proseAfterNumberRe.test(rest) || orBetweenNumbers) {
+                        const after = rest.trim().toLowerCase();
+                        const nameFollows = [rep.l, rep.f].some(n => n && after.startsWith(n.toLowerCase()) && !/[a-z]/.test(after.charAt(n.length)));
+                        const namedInEmail = !!rep.l && new RegExp('\\b' + rep.l.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'i').test(text);
+                        if (!nameFollows && !namedInEmail) continue;
+                    }
+                }
                 const cdPad = house[st].reduce((mx, r) => Math.max(mx, parseInt(r.d) || 0), 0) >= 100 ? 3 : 2;
                 addIfNew({state:st, target:`CD${String(distNorm).padStart(cdPad,'0')}`, distNum:distNorm, first:rep.f, last:rep.l, title:getUSHouseTitle(st, distNorm, rep.l), phone:rep.p, pronunciation:'', level:`US House ${st}${distNorm}`});
             }
