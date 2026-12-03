@@ -162,6 +162,7 @@
             <div class="stat-card"><div class="stat-label">Total</div><div class="stat-value" id="extractedTotal">-</div></div>
         </div>
         <div class="found-box" id="targetsList"></div>
+        <div id="parseNotes" style="display:none; background:#fffbeb; border:1px solid #fcd34d; border-radius:6px; padding:12px; margin-top:12px; font-size:13px; color:#92400e;"></div>
         <div id="parserChat" style="display:none; margin-top:16px; border-top:1px solid var(--border); padding-top:16px;">
             <div style="font-size:13px; font-weight:600; color:var(--text-secondary); margin-bottom:8px;">Need help identifying targets:</div>
             <div id="chatMessages" style="max-height:300px; overflow-y:auto; margin-bottom:12px;"></div>
@@ -1714,6 +1715,7 @@ function disableChatButtons() {
 
 // Chat-based disambiguation for ambiguous parser results
 let pendingAmbiguous = [];
+let parseNotes = [];   // lines the reader could not place in the last email (shown under the list of targets)
 let resolvedEntries = [];
 let chatCurrentItem = null;
 
@@ -1786,12 +1788,13 @@ function chatNarrowByState(st) {
         msgsEl.innerHTML += `<div class="chat-msg system">No matches in ${st}. Try another state.</div>`;
         return;
     }
-    if (filtered.length === 1) {
-        // Auto-add
-        const c = filtered[0];
-        resolvedEntries.push(c);
-        msgsEl.innerHTML += `<div class="chat-msg resolved">✓ Selected ${c.first} ${c.last} (${c.state}) — ${c.title}</div>`;
-        document.getElementById('targetsList').innerHTML += `<div class="item">✓ ${c.first} ${c.last} (${c.state}) — ${c.title} — ${c.phone}</div>`;
+    if (filtered.length === 1 || chatCurrentItem.addAll) {
+        // Auto-add (for a district code written without its state: every member of that district in the state picked)
+        filtered.forEach(c => {
+            resolvedEntries.push(c);
+            msgsEl.innerHTML += `<div class="chat-msg resolved">✓ Selected ${c.first} ${c.last} (${c.state}) — ${c.title}</div>`;
+            document.getElementById('targetsList').innerHTML += `<div class="item">✓ ${c.first} ${c.last} (${c.state}) — ${c.title} — ${c.phone}</div>`;
+        });
         disableChatButtons();
         chatCurrentItem = null;
         showParserChat();
@@ -1905,7 +1908,19 @@ function skipAllChat() {
     finalizeParse(resolvedEntries);
 }
 
+// Lines of the email that looked like targets but could not be placed (a name nobody has, a vacant seat, a district
+// that does not exist). They are listed under the targets so nothing is dropped without a word.
+function renderParseNotes() {
+    const el = document.getElementById('parseNotes');
+    if (!el) return;
+    if (!parseNotes.length) { el.style.display = 'none'; el.innerHTML = ''; return; }
+    el.style.display = '';
+    el.innerHTML = `<div style="font-weight:600; margin-bottom:4px;">Please check — not added:</div>` + parseNotes.map(n => `<div style="padding:2px 0;">• ${esc(n)}</div>`).join('');
+}
+
 function finalizeParse(found) {
+    // An answer in the chat can name somebody who is already on the list: each person is kept once
+    found = found.filter((f, i) => found.findIndex(x => x.first === f.first && x.last === f.last && x.phone === f.phone) === i);
     const chatEl = document.getElementById('parserChat');
     if (chatEl) chatEl.style.display = 'none';
     if (found.length) {
@@ -1953,6 +1968,8 @@ function renderPendingTargets() {
         document.getElementById('extractedInfo').appendChild(confirmEl);
     }
     confirmEl.style.display = '';
+    const earlierMsgs = document.getElementById('reviewChatMessages');
+    const keepMsgs = earlierMsgs ? earlierMsgs.innerHTML : '';
     confirmEl.innerHTML = `
         <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
             <button class="btn btn-primary" onclick="confirmAddTargets()" style="font-size:14px; padding:10px 20px;" ${found.length === 0 ? 'disabled style="opacity:0.5;font-size:14px;padding:10px 20px;"' : ''}>
@@ -1969,7 +1986,7 @@ function renderPendingTargets() {
             <div style="font-size:13px; font-weight:600; color:var(--text-secondary); margin-bottom:8px;">Adjust targets:</div>
             <div id="reviewChatMessages" style="max-height:200px; overflow-y:auto; margin-bottom:10px;"></div>
             <div style="display:flex; gap:8px;">
-                <input type="text" id="reviewChatInput" placeholder="Type a name to add (e.g., 'AL Daniels') or ask to remove someone..." style="flex:1; font-size:13px;" onkeydown="if(event.key==='Enter')handleReviewChat()">
+                <input type="text" id="reviewChatInput" placeholder="Type a name or code to add (e.g., 'AL Daniels', 'OH-13') or 'remove Daniels'..." style="flex:1; font-size:13px;" onkeydown="if(event.key==='Enter')handleReviewChat()">
                 <button class="btn btn-primary" onclick="handleReviewChat()" style="white-space:nowrap;">Send</button>
             </div>
         </div>
@@ -1977,6 +1994,8 @@ function renderPendingTargets() {
     // Auto-show review chat if there are targets (so user can add/adjust)
     const reviewChat = document.getElementById('reviewChat');
     if (reviewChat) reviewChat.style.display = '';
+    const msgsNow = document.getElementById('reviewChatMessages');
+    if (msgsNow && keepMsgs) { msgsNow.innerHTML = keepMsgs; msgsNow.scrollTop = msgsNow.scrollHeight; }
 }
 
 function removePendingTarget(idx) {
@@ -1994,6 +2013,8 @@ function removePendingTarget(idx) {
 
 function cancelParse() {
     window._pendingConfirmTargets = [];
+    parseNotes = [];
+    renderParseNotes();
     document.getElementById('extractedInfo').style.display = 'none';
     document.getElementById('targetsList').innerHTML = '';
     const confirmEl = document.getElementById('confirmAddTargets');
@@ -2005,102 +2026,77 @@ function handleReviewChat() {
     const text = input.value.trim();
     if (!text) return;
     input.value = '';
-    
-    const reviewMsgs = document.getElementById('reviewChatMessages');
-    reviewMsgs.innerHTML += `<div class="chat-msg user">${text}</div>`;
-    
+
+    // (looked up each time: redrawing the list replaces the message area)
+    const say = html => { const el = document.getElementById('reviewChatMessages'); el.innerHTML += html; el.scrollTop = el.scrollHeight; };
+    say(`<div class="chat-msg user">${esc(text)}</div>`);
+
     // Check if they want to remove someone
     const removeMatch = text.match(/^(?:remove|drop|delete|take out|no|not)\s+(.+)/i);
     if (removeMatch) {
         const nameToRemove = removeMatch[1].trim().toLowerCase();
         const found = window._pendingConfirmTargets || [];
-        const idx = found.findIndex(t => 
-            t.last.toLowerCase().includes(nameToRemove) || 
+        const idx = found.findIndex(t =>
+            t.last.toLowerCase().includes(nameToRemove) ||
             t.first.toLowerCase().includes(nameToRemove) ||
             (t.first + ' ' + t.last).toLowerCase().includes(nameToRemove)
         );
         if (idx >= 0) {
             const removed = found.splice(idx, 1)[0];
-            reviewMsgs.innerHTML += `<div class="chat-msg system" style="color:var(--danger);">Removed ${removed.first} ${removed.last} (${removed.state})</div>`;
             renderPendingTargets();
+            say(`<div class="chat-msg system" style="color:var(--danger);">Removed ${esc(removed.first)} ${esc(removed.last)} (${removed.state})</div>`);
         } else {
-            reviewMsgs.innerHTML += `<div class="chat-msg system">Couldn't find "${removeMatch[1]}" in the current list.</div>`;
+            say(`<div class="chat-msg system">Couldn't find "${esc(removeMatch[1])}" in the current list.</div>`);
         }
-        reviewMsgs.scrollTop = reviewMsgs.scrollHeight;
         return;
     }
-    
-    // Otherwise try to add — parse the input as a target
-    // Extract state hint
-    const stMatch = text.match(/\b([A-Z]{2})\b/);
-    const stHint = stMatch ? stMatch[1] : null;
-    // Extract district code
-    const distMatch = text.match(/(?:HD|SD|CD)[-\s]?(\d{1,3}[A-Za-z]?)/i);
-    // Extract name words
-    const nameWords = text.match(/[A-Za-z\u00C0-\u024F][A-Za-z\u00C0-\u024F'-]{1,}/g) || [];
-    const skipSet = new Set(['add','also','include','target','state','house','senate','district','rep','representative','senator','the','and','from','please']);
-    const cleanWords = nameWords.filter(w => !skipSet.has(w.toLowerCase()) && !/^(HD|SD|CD|[A-Z]{2})$/i.test(w));
-    
-    let results = [];
-    if (cleanWords.length > 0) {
-        const lastName = cleanWords[cleanWords.length - 1];
-        const firstName = cleanWords.length >= 2 ? cleanWords[0] : null;
-        results = findByLastName(lastName, stHint && stateAbbrevs.has(stHint) ? stHint : null, firstName);
-    }
-    
-    // Filter by district if provided
-    if (distMatch && results.length > 1) {
-        const dist = distMatch[1];
-        const filtered = results.filter(r => r.distNum && r.distNum.toString() === dist);
-        if (filtered.length) results = filtered;
-    }
-    
-    if (results.length === 1) {
-        const t = results[0];
-        // Check if already in pending list
-        const already = (window._pendingConfirmTargets || []).some(p => p.first === t.first && p.last === t.last && p.phone === t.phone);
-        if (already) {
-            reviewMsgs.innerHTML += `<div class="chat-msg system">${t.first} ${t.last} is already in the list.</div>`;
+
+    // Otherwise add. The line is read the same way a line of an email is, so everything that works there works
+    // here: a name, a state and a name ("AL Daniels"), a title, a district code ("OH-13", "AL HD-86", "MI-SH-74").
+    const line = text.replace(/^\s*(?:please\s+)?(?:add|also\s+add|also|include)\b\s*:?\s*/i, '') || text;
+    const pending = window._pendingConfirmTargets || (window._pendingConfirmTargets = []);
+    const parsed = extractTargets('Targets:\n' + line, {stateLevel: pending.some(t => !!t.chamberType)});
+    const isPending = t => pending.some(p => p.first === t.first && p.last === t.last && p.phone === t.phone);
+    const msgs = [];
+    let added = 0;
+    parsed.found.forEach(t => {
+        if (isPending(t)) msgs.push(`<div class="chat-msg system">${esc(t.first)} ${esc(t.last)} is already in the list.</div>`);
+        else { pending.push(t); added++; msgs.push(`<div class="chat-msg resolved">✓ Added ${esc(t.first)} ${esc(t.last)} (${t.state}) — ${esc(t.title)}</div>`); }
+    });
+    parsed.ambiguous.forEach(a => {
+        const c = a.candidates;
+        if (c.length <= 8) {
+            // Show pick buttons
+            window._reviewChatCandidateSets = window._reviewChatCandidateSets || [];
+            const setIdx = window._reviewChatCandidateSets.push(c) - 1;
+            msgs.push(`<div class="chat-msg system">${c.length} matches for "${esc(a.context)}" — which one?<div class="chat-quick-btns">` +
+                c.map((x, i) => `<button onclick="reviewChatPick(${setIdx}, ${i})">${esc(x.first)} ${esc(x.last)} (${x.state}) — ${esc(x.level)}</button>`).join('') + `</div></div>`);
         } else {
-            window._pendingConfirmTargets.push(t);
-            reviewMsgs.innerHTML += `<div class="chat-msg resolved">✓ Added ${t.first} ${t.last} (${t.state}) — ${t.title}</div>`;
-            renderPendingTargets();
+            const states = [...new Set(c.map(r => r.state))];
+            const bare = a.context.replace(/\s*\(.*$/, '');
+            msgs.push(`<div class="chat-msg system">"${esc(a.context)}": ${c.length} matches across ${states.length} states. Add a state code to narrow down (e.g., "${states[0]} ${esc(bare)}").</div>`);
         }
-    } else if (results.length > 1 && results.length <= 8) {
-        // Show pick buttons
-        let msgHTML = `<div class="chat-msg system">${results.length} matches — which one?<div class="chat-quick-btns">`;
-        results.forEach((c, i) => {
-            msgHTML += `<button onclick="reviewChatPick(${i})">${c.first} ${c.last} (${c.state}) — ${c.level}</button>`;
-        });
-        msgHTML += `</div></div>`;
-        reviewMsgs.innerHTML += msgHTML;
-        window._reviewChatCandidates = results;
-    } else if (results.length > 8) {
-        const states = [...new Set(results.map(r => r.state))];
-        let msgHTML = `<div class="chat-msg system">${results.length} matches across ${states.length} states. Add a state code to narrow down (e.g., "${states[0]} ${cleanWords[cleanWords.length-1]}").</div>`;
-        reviewMsgs.innerHTML += msgHTML;
-    } else {
-        reviewMsgs.innerHTML += `<div class="chat-msg system">No matches found for "${text}". Try a full name with state (e.g., "AL Paul Lee") or a district code (e.g., "AL HD-86").</div>`;
+    });
+    parsed.notes.forEach(n => msgs.push(`<div class="chat-msg system">${esc(n)}</div>`));
+    if (!parsed.found.length && !parsed.ambiguous.length && (!parsed.notes.length || parsed.notes.some(n => /^No match/.test(n)))) {
+        msgs.push(`<div class="chat-msg system">${parsed.notes.length ? '' : `No matches found for "${esc(text)}". `}Try a full name with state (e.g., "AL Paul Lee") or a district code (e.g., "AL HD-86").</div>`);
     }
-    reviewMsgs.scrollTop = reviewMsgs.scrollHeight;
+    if (added) renderPendingTargets();
+    say(msgs.join(''));
 }
 
-function reviewChatPick(idx) {
-    const t = window._reviewChatCandidates[idx];
+function reviewChatPick(setIdx, idx) {
+    const t = ((window._reviewChatCandidateSets || [])[setIdx] || [])[idx];
     if (!t) return;
-    const reviewMsgs = document.getElementById('reviewChatMessages');
-    const already = (window._pendingConfirmTargets || []).some(p => p.first === t.first && p.last === t.last && p.phone === t.phone);
-    if (already) {
-        reviewMsgs.innerHTML += `<div class="chat-msg system">${t.first} ${t.last} is already in the list.</div>`;
-    } else {
-        window._pendingConfirmTargets.push(t);
-        reviewMsgs.innerHTML += `<div class="chat-msg resolved">✓ Added ${t.first} ${t.last} (${t.state}) — ${t.title}</div>`;
-        renderPendingTargets();
-    }
-    // Disable buttons
-    const btns = reviewMsgs.querySelectorAll('.chat-quick-btns button');
-    btns.forEach(b => { b.disabled = true; b.style.opacity = '0.5'; });
-    reviewMsgs.scrollTop = reviewMsgs.scrollHeight;
+    const pending = window._pendingConfirmTargets || (window._pendingConfirmTargets = []);
+    const already = pending.some(p => p.first === t.first && p.last === t.last && p.phone === t.phone);
+    // That question is answered: its buttons go grey (before the list is redrawn, so they stay grey)
+    document.querySelectorAll(`#reviewChatMessages button[onclick^="reviewChatPick(${setIdx},"]`).forEach(b => { b.setAttribute('disabled', ''); b.style.opacity = '0.5'; });
+    if (!already) { pending.push(t); renderPendingTargets(); }
+    const el = document.getElementById('reviewChatMessages');
+    el.innerHTML += already ? `<div class="chat-msg system">${esc(t.first)} ${esc(t.last)} is already in the list.</div>`
+        : `<div class="chat-msg resolved">✓ Added ${esc(t.first)} ${esc(t.last)} (${t.state}) — ${esc(t.title)}</div>`;
+    el.scrollTop = el.scrollHeight;
 }
 
 function confirmAddTargets() {
@@ -2133,9 +2129,55 @@ function confirmAddTargets() {
 
 // Helper: search all databases for a last name, optionally filtered by state/first name
 // Helper: flexible first name matching (handles nicknames like Patty/Patricia, Bob/Robert)
+// Common short forms of first names, used when a first name is compared with the data
+const nickExpand = {
+    'joe':['joseph','joey'],'joseph':['joe','joey'],'joey':['joe','joseph'],
+    'sam':['samuel','sammy'],'samuel':['sam','sammy'],
+    'jake':['jacob'],'jacob':['jake'],
+    'pete':['peter'],'peter':['pete'],
+    'bob':['robert','bobby'],'robert':['bob','bobby','rob'],'rob':['robert'],'bobby':['robert','bob'],
+    'tom':['thomas','tommy'],'thomas':['tom','tommy'],'tommy':['thomas','tom'],
+    'jim':['james','jimmy'],'james':['jim','jimmy'],'jimmy':['james','jim'],
+    'bill':['william','billy'],'william':['bill','billy','will'],'will':['william','willie'],'billy':['william','bill'],
+    'mike':['michael','mikey'],'michael':['mike','mikey'],
+    'dave':['david'],'david':['dave','davey'],
+    'matt':['matthew','matty'],'matthew':['matt','matty'],
+    'chris':['christopher','christine'],'christopher':['chris'],'christine':['chris','christy'],
+    'nick':['nicholas','nicky'],'nicholas':['nick','nicky'],
+    'dan':['daniel','danny'],'daniel':['dan','danny'],'danny':['daniel','dan'],
+    'tony':['anthony'],'anthony':['tony'],
+    'rick':['richard','ricky','rich'],'richard':['rick','ricky','rich','dick'],'rich':['richard'],'dick':['richard'],
+    'ron':['ronald','ronnie'],'ronald':['ron','ronnie'],
+    'don':['donald','donny'],'donald':['don','donny'],
+    'ed':['edward','eddie'],'edward':['ed','eddie','ted'],'eddie':['edward','ed'],'ted':['edward','theodore'],
+    'ken':['kenneth','kenny'],'kenneth':['ken','kenny'],
+    'jen':['jennifer','jenny'],'jennifer':['jen','jenny'],'jenni':['jennifer'],
+    'beth':['elizabeth','liz','betty'],'elizabeth':['beth','liz','betty','lizzie'],'liz':['elizabeth','liza'],
+    'kate':['katherine','katie','kathy'],'katherine':['kate','katie','kathy','kat'],'kathy':['katherine','katie'],'katie':['katherine','kate'],
+    'maggie':['margaret'],'margaret':['maggie','meg','peggy'],'meg':['margaret','megan'],'megan':['meg'],
+    'patty':['patricia'],'patricia':['patty','pat','tricia'],'pat':['patricia','patrick'],
+    'andy':['andrew'],'andrew':['andy'],
+    'alex':['alexander','alexandra','alexis'],'alexander':['alex'],'alexandra':['alex'],
+    'greg':['gregory'],'gregory':['greg'],
+    'frank':['francis'],'francis':['frank'],
+    'jess':['jessica','jesse'],'jessica':['jess','jessie'],'jesse':['jess','jessie'],
+    'fred':['frederick','freddy','fredrick'],'frederick':['fred','freddy'],'fredrick':['fred'],
+    'terry':['theresa','terrence','terri'],'terri':['terry','theresa','terri-denise'],'theresa':['terry','terri','tess'],'teresa':['terry','terri','tess'],
+    'val':['valarie','valerie'],'valarie':['val'],'valerie':['val'],
+    'hank':['henry'],'henry':['hank','harry'],'harry':['henry','harold'],'hal':['harold'],'harold':['hal','harry'],
+    'chuck':['charles'],'charles':['chuck','charlie'],'charlie':['charles'],
+    'jack':['john'],'jon':['john'],'john':['jack','jon','johnny'],
+    'larry':['lawrence'],'lawrence':['larry'],'jerry':['gerald','jerome','jerrold'],'gerald':['jerry'],'jerome':['jerry'],
+    'chuy':['jesus'],'jesus':['chuy'],'drew':['andrew'],'abby':['abigail'],'abigail':['abby'],'trish':['patricia'],
+    'betsy':['elizabeth'],'sally':['sarah'],'ginny':['virginia'],'gus':['august','augustus'],'bernie':['bernard'],'bernard':['bernie'],
+};
+
 function firstMatch(dbFirst, inputFirst) {
     const a = dbFirst.toLowerCase(), b = inputFirst.toLowerCase();
     if (a.startsWith(b) || b.startsWith(a)) return true;
+    // Short forms: Bob/Robert, Hank/Henry (compared with the first word of the name on file: "Robert C.")
+    const a1 = a.split(/[\s.]+/).filter(Boolean)[0] || a, b1 = b.split(/[\s.]+/).filter(Boolean)[0] || b;
+    if ((nickExpand[b1] || []).includes(a1) || (nickExpand[a1] || []).includes(b1)) return true;
     // Share at least 3-char prefix (Pat matches Patricia, Patty)
     if (a.length >= 3 && b.length >= 3 && a.substring(0,3) === b.substring(0,3)) return true;
     // Check individual words: "G. Murrell" contains "Murrell", "Mary Ann" contains "Ann"
@@ -2215,42 +2257,6 @@ function findByFirstName(firstName, stateHint) {
     const results = [];
     // Build a normalized version: strip leading initials like "K. " and try matching the rest too
     const queryLower = firstName.toLowerCase().trim();
-    // Common nickname expansions for first-name matching
-    const nickExpand = {
-        'joe':['joseph','joey'],'joseph':['joe','joey'],'joey':['joe','joseph'],
-        'sam':['samuel','sammy'],'samuel':['sam','sammy'],
-        'jake':['jacob'],'jacob':['jake'],
-        'pete':['peter'],'peter':['pete'],
-        'bob':['robert','bobby'],'robert':['bob','bobby','rob'],'rob':['robert'],'bobby':['robert','bob'],
-        'tom':['thomas','tommy'],'thomas':['tom','tommy'],'tommy':['thomas','tom'],
-        'jim':['james','jimmy'],'james':['jim','jimmy'],'jimmy':['james','jim'],
-        'bill':['william','billy'],'william':['bill','billy','will'],'will':['william','willie'],'billy':['william','bill'],
-        'mike':['michael','mikey'],'michael':['mike','mikey'],
-        'dave':['david'],'david':['dave','davey'],
-        'matt':['matthew','matty'],'matthew':['matt','matty'],
-        'chris':['christopher','christine'],'christopher':['chris'],'christine':['chris','christy'],
-        'nick':['nicholas','nicky'],'nicholas':['nick','nicky'],
-        'dan':['daniel','danny'],'daniel':['dan','danny'],'danny':['daniel','dan'],
-        'tony':['anthony'],'anthony':['tony'],
-        'rick':['richard','ricky','rich'],'richard':['rick','ricky','rich','dick'],'rich':['richard'],'dick':['richard'],
-        'ron':['ronald','ronnie'],'ronald':['ron','ronnie'],
-        'don':['donald','donny'],'donald':['don','donny'],
-        'ed':['edward','eddie'],'edward':['ed','eddie','ted'],'eddie':['edward','ed'],'ted':['edward','theodore'],
-        'ken':['kenneth','kenny'],'kenneth':['ken','kenny'],
-        'jen':['jennifer','jenny'],'jennifer':['jen','jenny'],'jenni':['jennifer'],
-        'beth':['elizabeth','liz','betty'],'elizabeth':['beth','liz','betty','lizzie'],'liz':['elizabeth','liza'],
-        'kate':['katherine','katie','kathy'],'katherine':['kate','katie','kathy','kat'],'kathy':['katherine','katie'],'katie':['katherine','kate'],
-        'maggie':['margaret'],'margaret':['maggie','meg','peggy'],'meg':['margaret','megan'],'megan':['meg'],
-        'patty':['patricia'],'patricia':['patty','pat','tricia'],'pat':['patricia','patrick'],
-        'andy':['andrew'],'andrew':['andy'],
-        'alex':['alexander','alexandra','alexis'],'alexander':['alex'],'alexandra':['alex'],
-        'greg':['gregory'],'gregory':['greg'],
-        'frank':['francis'],'francis':['frank'],
-        'jess':['jessica','jesse'],'jessica':['jess','jessie'],'jesse':['jess','jessie'],
-        'fred':['frederick','freddy','fredrick'],'frederick':['fred','freddy'],'fredrick':['fred'],
-        'terry':['theresa','terrence','terri'],'terri':['terry','theresa','terri-denise'],'theresa':['terry','terri','tess'],'teresa':['terry','terri','tess'],
-        'val':['valarie','valerie'],'valarie':['val'],'valerie':['val'],
-    };
     
     // Helper: does candidate first-name field match the query?
     function matches(candidateFirst) {
@@ -2316,6 +2322,86 @@ function findByFirstName(firstName, stateHint) {
     return results;
 }
 
+// Every word that is part of a legislator's name in the tool's data (accents removed, lower case), split into
+// last-name words and first-name words. Built once, the first time an email is read.
+let _nameWordIndex = null;
+function nameWordIndex() {
+    if (_nameWordIndex) return _nameWordIndex;
+    const strip = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036F]/g, '').toLowerCase();
+    const last = new Set(), first = new Set();
+    const add = (set, name, sep) => {
+        const whole = strip(name).replace(/[.,()"0-9]/g, ' ').replace(/\s+/g, ' ').trim();
+        if (whole.length > 1) set.add(whole);
+        whole.split(sep).forEach(w => { if (w.length > 1) set.add(w); });
+    };
+    const take = m => { if (isVacant(m)) return; add(last, m.l, /[\s-]+/); add(first, m.f, /[\s]+/); };
+    for (const st in senators) senators[st].forEach(take);
+    for (const st in house) house[st].forEach(take);
+    for (const key in stateLeg) stateLeg[key].forEach(take);
+    ['jr', 'sr', 'ii', 'iii', 'iv'].forEach(w => last.delete(w));
+    _nameWordIndex = {last, first, strip};
+    return _nameWordIndex;
+}
+
+// Districts that have a name instead of a number: Vermont and New Hampshire ("Chittenden-1", "Hillsborough-41"),
+// Massachusetts ("9th Middlesex", "Third Middlesex", "Cape and Islands") and the Alaska Senate ("C").
+// For each name: the seats it stands for and a pattern that finds it in text, as written on file or with the usual
+// variations ("3rd Middlesex" for "Third Middlesex", a space where the file has a hyphen, "HD" or "SD" in front).
+let _namedDistrictIndex = null;
+function namedDistrictIndex() {
+    if (_namedDistrictIndex) return _namedDistrictIndex;
+    const ordWords = ['first','second','third','fourth','fifth','sixth','seventh','eighth','ninth','tenth','eleventh','twelfth','thirteenth','fourteenth','fifteenth','sixteenth','seventeenth','eighteenth','nineteenth','twentieth'];
+    const groups = new Map();
+    for (const key in stateLeg) {
+        const [st, ch] = key.split('-');
+        new Set(stateLeg[key].map(l => String(l.d))).forEach(d => {
+            if (/^\d+[A-Za-z]?$/.test(d)) return;                       // "27", "13A": read as codes elsewhere
+            // "3rd Middlesex" (the House district) and "Third Middlesex" (the Senate district) are one name in two
+            // chambers: people write either form for either
+            const words = d.toLowerCase().split(/[\s,-]+/).filter(Boolean).map(w => {
+                const num = w.match(/^(\d+)(?:st|nd|rd|th)$/), n = num ? parseInt(num[1]) : 0;
+                return (n >= 1 && n <= 20) ? ordWords[n - 1] : w;
+            });
+            const id = st + '|' + words.join(' ');
+            if (!groups.has(id)) groups.set(id, {st, words, places: []});
+            groups.get(id).places.push({key, st, ch, d});
+        });
+    }
+    const letterChar = 'A-Za-z0-9\\u00C0-\\u024F\\u1E00-\\u1EFF';
+    const pfx = '(house[ \\t]+district|senate[ \\t]+district|district|HD|SD|SH|SS)';
+    const list = [], anchors = new Set(), countyWords = {};
+    groups.forEach(g => {
+        const letter = g.words.length === 1 && g.words[0].length === 1;
+        const body = g.words.map(w => {
+            const num = w.match(/^(\d+)(?:st|nd|rd|th)$/);
+            if (num) { const n = parseInt(num[1]); return '(?:' + n + '(?:st|nd|rd|th)' + (n <= 20 ? '|' + ordWords[n - 1] : '') + ')'; }
+            const oi = ordWords.indexOf(w);
+            if (oi !== -1) return '(?:' + w + '|' + (oi + 1) + '(?:st|nd|rd|th))';
+            if (w === 'and') return '(?:and|&)';
+            return w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        }).join('[ \\t,-]+');     // (never across a line break: "...Thomas Chittenden" / "25 patches a day" is not Chittenden-25)
+        // groups: 1 what stands before, 2 "HD"/"SD"/"District" if written, 3 what separates it from the name, 4 the name
+        const re = new RegExp('(^|[^' + letterChar + '])(?:' + pfx + '([-#.: \\t]*))' + (letter ? '' : '?') + '(' + body + ')(?![' + letterChar + '])', 'gi');
+        const alpha = g.words.filter(w => /^[a-z]{4,}$/.test(w) && !ordWords.includes(w));
+        const anchor = alpha.sort((a, b) => b.length - a.length)[0] || null;
+        if (anchor) anchors.add(anchor);
+        if (!countyWords[g.st]) countyWords[g.st] = new Set();
+        alpha.forEach(w => countyWords[g.st].add(w));
+        list.push({st: g.st, words: g.words, places: g.places, re, anchor, letter, single: g.words.length === 1});
+    });
+    // longer names first, so "First Essex and Middlesex" is taken before "First Essex"
+    list.sort((a, b) => b.words.length - a.words.length || b.words.join(' ').length - a.words.join(' ').length);
+    const quick = anchors.size ? new RegExp('(?:^|[^a-z])(?:' + [...anchors].join('|') + ')(?![a-z])', 'i') : null;
+    _namedDistrictIndex = {list, quick, countyWords};
+    return _namedDistrictIndex;
+}
+
+// Everyday words that are also somebody's name in the tool's data (Case, Fine, Strong, Hill, Young, Rose, King...).
+// In a list they are names. In a sentence ("That works fine for us", "strong support", "on the Hill") they are not,
+// and reading them as names used to add a member of Congress as a target. The reader uses this list, together with
+// the other words around them, to tell the two apart. A word only matters here if it really is a name in the data.
+const everydayNameWords = new Set(('almond alley angel april arch arena art august bacon badger ball banks bare barrow bass batch bay beach bean bear beard bell belt berry best bill bird black blessing block bloom blue blunt booth borders born bottoms bounds bowling boy brass bravo bridges bridle bright brook brown buck bunch bunker bunting burger burns burrows bush button camp camper cannon carrier carry case cash center champion chance chase cherry chew chip christian church clay click cliff close cloud coffin commons cook cooling coop cotton court crafts crane crank crews cross crow cutter darling dawn day deck deeds den dent derby dew diamond dill dodge doll donate dove duel dye elder english fair fairly fall farmer fee fellows fern field fields figures fine finger flick flood flowers foil foster fox frame french friend frost fry gable gallant gander gates gay gist glass golden good grace grant graves gray green grill grim gross grove grow guardian guest guy hall hammer handy harder harness haste hatch hawk head heap hill hills holy hood hooks hoops hope horn hull hunt hurt ivory joy judge june justice keen keys king kitchens labor lamb lance lands lane lawn lay leek lent lien little lively long longest loop love lovely low luck main major mallow manger mark marsh mast masters may meek miles mills miner minor money moody moon morrow moss muse neighbor new nice nix noble nobles north nutting ocean pace pack page painter parent park parks peck peoples pepper persons petty pike pitcher place plank plumb port post powers price quick quirk ram ransom read ready red rest rice rich rivers rob rod rose rounds rude rue ruff rule rung running rush rushing rye salmon sample seal see self sellers sells sessions settle shake sharp shepherd shields shirts short singer slap small snow space sparks spears spell stack stark steady stern still stone storm story street strong sue summer swallow sweet tip tipping victory vital wall warden ware waters way weeks weld wells west wheat white wilder will wilt windy winter wise wolf wood wooden woods young younger').split(' '));
+
 function parseEmail() {
     let text = document.getElementById('emailInput').value;
     if (!text) return alert('Please paste an email');
@@ -2327,6 +2413,38 @@ function parseEmail() {
         let detectedState = null;
         // Split text into lines, but also split long lines that contain multiple "ST ##" table rows
         let tlines = text.split(/\n/).map(s => s.trim()).filter(Boolean);
+        // The table with its header row (the CSV export, or cells pasted from a spreadsheet): each row is read by
+        // its columns, so the person is found by state, name and target code, whatever the district looks like
+        // ("13A", "Chittenden-1", "Third Middlesex").
+        const splitRow = l => {
+            if (l.includes('\t')) return l.split('\t').map(c => c.trim());
+            const cells = [];
+            let cur = '', quoted = false;
+            for (let i = 0; i < l.length; i++) {
+                const ch = l[i];
+                if (quoted) { if (ch === '"') { if (l[i + 1] === '"') { cur += '"'; i++; } else quoted = false; } else cur += ch; }
+                else if (ch === '"') quoted = true;
+                else if (ch === ',') { cells.push(cur.trim()); cur = ''; }
+                else cur += ch;
+            }
+            cells.push(cur.trim());
+            return cells;
+        };
+        const byColumns = [];
+        let cols = null;
+        for (const l of tlines) {
+            if (!l.includes(',') && !l.includes('\t')) continue;
+            const cells = splitRow(l), low = cells.map(c => c.toLowerCase());
+            if (low.includes('target') && low.includes('first name') && low.includes('last name')) {
+                cols = {state: low.indexOf('state'), target: low.indexOf('target'), first: low.indexOf('first name'), last: low.indexOf('last name')};
+                continue;
+            }
+            if (!cols || cols.state === -1) continue;
+            const st = (cells[cols.state] || '').toUpperCase(), first = cells[cols.first] || '';
+            const last = (cells[cols.last] || '').replace(/,/g, ' ').replace(/\s+/g, ' ').trim();
+            if (!/^[A-Z]{2}$/.test(st) || !last) continue;
+            byColumns.push(`${st} ${first} ${last} (${cells[cols.target] || ''})`.replace(/\s+/g, ' '));
+        }
         const expandedLines = [];
         for (const line of tlines) {
             // If line has multiple state-abbrev+district patterns inline, split them
@@ -2349,7 +2467,9 @@ function parseEmail() {
                 expandedLines.push(line);
             }
         }
-        for (const line of expandedLines) {
+        for (const rawLine of (byColumns.length ? [] : expandedLines)) {
+            // the exported CSV text, or the table pasted from a spreadsheet (tabs or spaces)
+            const line = rawLine.replace(/"/g, '').replace(/\s*,\s*/g, ' ');
             // Skip header rows
             if (/^(state|target|var1|var3|goal|total|flop|pronunciation|first|last)\b/i.test(line.replace(/[,|\t]/g,' ').trim())) continue;
             if (/^State\s+(HD|SD|CD|Flop|Target)/i.test(line)) continue;
@@ -2358,11 +2478,14 @@ function parseEmail() {
             if (/\bHouse\s+Representatives?\b|^Representatives?\s*\(/i.test(line)) continue;
             if (/\bState\s+Senators?\b|^Senators?\s*\(/i.test(line)) continue;
             // Extract name from table row
-            const m = line.match(/^(?:\|?\s*)?([A-Z]{2})\s+[\d,\s]*(?:HD|SD|CD)\d+\S*\s+(.+?)(?:\s+(?:Representative|Senator|Speaker|Rep\.|Sen\.)\s)/i);
-            if (m) { detectedState = m[1]; cleanedNames.push(`${m[1]} ${m[2].trim()}`); continue; }
+            const m = line.match(/^(?:\|?\s*)?([A-Z]{2})\s+[\d,\s]*((?:HD|SD|CD)\S+|[A-Z]{2}Sn\d)\s+(.+?)(?:\s+(?:Representative|Senator|Speaker|Rep\.|Sen\.)\s)/i);
+            if (m) { detectedState = m[1]; cleanedNames.push(`${m[1]} ${m[3].trim()} (${m[2]})`); continue; }
             if (/\b(representatives?|senators?)\b/i.test(line) && /\d+/.test(line)) continue;
         }
-        if (cleanedNames.length > 0) {
+        if (byColumns.length) {
+            text = 'Targets:\n' + byColumns.join('\n');
+            document.getElementById('emailInput').value = text;
+        } else if (cleanedNames.length > 0) {
             text = `${detectedState || ''} Legislators\nTargets:\n` + cleanedNames.join('\n');
             document.getElementById('emailInput').value = text;
         }
@@ -2376,6 +2499,12 @@ function parseEmail() {
     const parsed = extractTargets(text);
     const found = parsed.found;
     pendingAmbiguous = parsed.ambiguous;
+    parseNotes = parsed.notes;
+    window._parseNotesForTest = parsed.notes; // Expose for test harness
+    renderParseNotes();
+    // A new email: the "Adjust targets" messages of the last one go
+    const oldReview = document.getElementById('reviewChatMessages');
+    if (oldReview) oldReview.innerHTML = '';
 
     // Finalize
     resolvedEntries = found;
@@ -2514,15 +2643,37 @@ function findCampaignSettings(text) {
     return {patches, days};
 }
 
-// Find the targets named in a piece of text. Returns the people found and the names that need a question.
+// Find the targets named in a piece of text. Returns the people found, the names that need a question, and notes
+// about anything that looked like a target but could not be placed (so it is shown, not silently dropped).
 // It only reads: nothing on the page is changed here, so the email reader and the "Adjust targets" box can both use it.
-function extractTargets(text) {
+// opts.stateLevel: the list being built already holds state legislators (the "Adjust targets" box passes this, so
+// "Sen. Young (IN)" typed there is asked about instead of being taken for the member of Congress).
+function extractTargets(text, opts) {
     let found = [];
     const alreadyFound = new Set();
     const ambiguous = [];
+    const notes = [];
+    const personKey = e => `${e.first}-${e.last}-${e.phone}`;
+    const addNote = msg => { if (!notes.includes(msg)) notes.push(msg); };
+    const names = nameWordIndex();
+    const stripA = names.strip;
+    let listItemNow = false;      // the piece being read is an item of a list, not a sentence (set in processChunk)
+    let lineNow = -1;             // ...and the line of the email it is on
+    const codeOnlyLine = new Map();   // people added by a district code with no name next to it -> the line of that code
+    const lineStarts = [0];
+    for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) lineStarts.push(i + 1);
+    function lineOf(pos) { let lo = 0, hi = lineStarts.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (lineStarts[mid] <= pos) lo = mid; else hi = mid - 1; } return lo; }
+    // add the members a district code stands for; with no name written next to the code, remember its line
+    function addByCode(entry, pos, named) {
+        const isNew = addIfNew(entry);
+        if (isNew && !named) codeOnlyLine.set(personKey(entry), lineOf(pos));
+        return isNew;
+    }
 
+    let resolvedNow = [];         // the people the piece being read turned out to name (new on the list or not)
     function addIfNew(entry) {
-        const key = `${entry.first}-${entry.last}-${entry.phone}`;
+        const key = personKey(entry);
+        resolvedNow.push(entry);
         if (!alreadyFound.has(key)) {
             if (!entry.party && entry.state) {
                 if (entry.chamberType && entry.distNum) {
@@ -2536,29 +2687,248 @@ function extractTargets(text) {
         return false;
     }
 
-    function addOrDisambiguate(results, contextLabel) {
-        // Filter out already found
-        results = results.filter(c => !alreadyFound.has(`${c.first}-${c.last}-${c.phone}`));
-        if (results.length === 0) return;
-        if (results.length === 1) { addIfNew(results[0]); return; }
-        // Prefer federal over state if mixed
-        const federal = results.filter(r => r.level.startsWith('US'));
-        if (federal.length === 1) { addIfNew(federal[0]); return; }
-        // If all same person (same name, different listings), take first
+    // One name, several possible people. Returns true when the name was dealt with (added, already in, or asked about).
+    function addOrDisambiguate(results, contextLabel, askIfMixed) {
+        if (!results.length) return false;
         const uniquePeople = [];
         const seenPeople = new Set();
         results.forEach(r => {
-            const pk = `${r.first}|${r.last}|${r.phone}`;
+            const pk = personKey(r);
             if (!seenPeople.has(pk)) { seenPeople.add(pk); uniquePeople.push(r); }
         });
-        if (uniquePeople.length === 1) { addIfNew(uniquePeople[0]); return; }
-        // Truly ambiguous — ask
-        ambiguous.push({context: contextLabel, candidates: uniquePeople});
+        if (uniquePeople.length === 1) { addIfNew(uniquePeople[0]); return true; }
+        // Prefer federal over state if mixed (not when the wording could mean either: then it is asked)
+        if (!askIfMixed) {
+            const federal = uniquePeople.filter(r => r.level.startsWith('US'));
+            if (federal.length === 1) { addIfNew(federal[0]); return true; }
+        }
+        // Several people fit and one of them is already on the list. In a sentence the name is taken to mean that
+        // person ("Scott is the priority" after "Sen. Scott (FL)"); it used to add the next person with that name.
+        // As an item of its own in a list it may be somebody else with the same last name ("Rep. Biggs" next to
+        // "AZ-05 Biggs"), so the question is asked, unless everybody it could be is on the list already.
+        if (uniquePeople.every(c => alreadyFound.has(personKey(c)))) return true;
+        const onList = uniquePeople.filter(c => alreadyFound.has(personKey(c)));
+        if (onList.length) {
+            if (!listItemNow) return true;
+            // "Sen. Hardy, Addison-1" / "Rep. Evans, PA-03": the district on the same line, written with no name
+            // of its own, says which one is meant
+            if (onList.some(c => codeOnlyLine.get(personKey(c)) === lineNow)) return true;
+        }
+        // Truly ambiguous: ask, once per set of people
+        const sig = uniquePeople.map(personKey).sort().join('\n');
+        if (!ambiguous.some(a => a.sig === sig)) ambiguous.push({context: contextLabel, candidates: uniquePeople, sig});
+        return true;
     }
 
-    // Clean text for district code parsers: strip parenthetical metadata and pipe-delimited district info
-    // This prevents "(HD-80, Fort Wayne)" or "| HD-14" from triggering false district matches
-    const cleanText = text.replace(/\([^)]*\)/g, ' ').replace(/\|[^|\n]*/g, ' ');
+    // ---- Rows, built the same way whether a seat is found by its code or by the member's name
+    function houseEntry(st, rep) {
+        const cdPad = house[st].reduce((mx, r) => Math.max(mx, parseInt(r.d) || 0), 0) >= 100 ? 3 : 2;
+        return {state:st, target:`CD${String(rep.d).padStart(cdPad,'0')}`, distNum:rep.d, first:rep.f, last:rep.l, title:getUSHouseTitle(st, rep.d, rep.l), phone:rep.p, pronunciation:'', level:`US House ${st}${rep.d}`};
+    }
+    function legEntry(key, leg) {
+        const [st, chamber] = key.split('-');
+        const prefix = chamber === 'SS' ? 'SD' : 'HD';
+        const maxDist = stateLeg[key].reduce((mx, l) => Math.max(mx, parseInt(l.d) || 0), 0);
+        const padLen = maxDist >= 100 ? 3 : 2;
+        const entry = {state:st, target:`${prefix}${padDist(leg.d, padLen)}`, distNum:leg.d, chamberType:chamber, first:leg.f, last:leg.l, title:getStateLegTitle(key, leg.d, leg.l, leg.pos), phone:leg.p, pronunciation:'', level:`${st} ${chamber === 'SS' ? 'State Senate' : 'State House'} D-${leg.d}`};
+        if (leg.pos) entry.flop = leg.pos;
+        return entry;
+    }
+    const vacantNote = label => addNote(`${label} is listed as vacant in this tool's data, so it was left out.`);
+    // "05" and "5" are the same district; so are "13a" and "13A"
+    const normDist = d => String(d).toUpperCase().replace(/^0+(?=\d)/, '');
+    // The member for "ST-n". A state with a single at-large seat answers to 0, 1 and AL.
+    function houseSeat(st, d) {
+        if (!house[st]) return null;
+        d = normDist(d);
+        let rep = house[st].find(h => h.d === d);
+        if (!rep && (d === '0' || d === '1' || d === 'AL') && house[st].length === 1 && house[st][0].d === 'AL') rep = house[st][0];
+        return rep || null;
+    }
+    // State codes that are also everyday words. In lower case they are read as the word unless a list makes it plain.
+    const proseStateWord = /^(in|or|me|ok|hi|oh|la|ma|pa|de|id|al)$/i;
+
+    // Parentheticals and "| ..." table cells are details about a name, not targets of their own. They are blanked
+    // out, not cut, so a position in these texts is the same position in the email. (They used to be cut, and the
+    // code after a parenthetical was then compared with the wrong part of the email: "Smith (D)" followed by
+    // "HD-27 Jinkins" added House District 27 in all 50 states.)
+    const blank = s => s.replace(/[^\n]/g, ' ');
+    const noParensRaw = text.replace(/\([^)]*\)/g, blank);
+    const cleanRaw = noParensRaw.replace(/\|[^|\n]*/g, blank);
+    let codeText = text;          // the email as the district-code steps read it (set again once named districts are out)
+
+    const stateNames = {'alabama':'AL','alaska':'AK','arizona':'AZ','arkansas':'AR','california':'CA','colorado':'CO','connecticut':'CT','delaware':'DE','florida':'FL','georgia':'GA','hawaii':'HI','idaho':'ID','illinois':'IL','indiana':'IN','iowa':'IA','kansas':'KS','kentucky':'KY','louisiana':'LA','maine':'ME','maryland':'MD','massachusetts':'MA','michigan':'MI','minnesota':'MN','mississippi':'MS','missouri':'MO','montana':'MT','nebraska':'NE','nevada':'NV','new hampshire':'NH','new jersey':'NJ','new mexico':'NM','new york':'NY','north carolina':'NC','north dakota':'ND','ohio':'OH','oklahoma':'OK','oregon':'OR','pennsylvania':'PA','rhode island':'RI','south carolina':'SC','south dakota':'SD','tennessee':'TN','texas':'TX','utah':'UT','vermont':'VT','virginia':'VA','washington':'WA','west virginia':'WV','wisconsin':'WI','wyoming':'WY'};
+    const fullStateNames = {'alabama':'AL','alaska':'AK','arizona':'AZ','arkansas':'AR','california':'CA','colorado':'CO','connecticut':'CT','delaware':'DE','florida':'FL','georgia':'GA','hawaii':'HI','idaho':'ID','illinois':'IL','indiana':'IN','iowa':'IA','kansas':'KS','kentucky':'KY','louisiana':'LA','maine':'ME','maryland':'MD','massachusetts':'MA','michigan':'MI','minnesota':'MN','mississippi':'MS','missouri':'MO','montana':'MT','nebraska':'NE','nevada':'NV','new hampshire':'NH','new jersey':'NJ','new mexico':'NM','new york':'NY','north carolina':'NC','north dakota':'ND','south carolina':'SC','south dakota':'SD','ohio':'OH','oklahoma':'OK','oregon':'OR','pennsylvania':'PA','rhode island':'RI','tennessee':'TN','texas':'TX','utah':'UT','vermont':'VT','virginia':'VA','west virginia':'WV','washington':'WA','wisconsin':'WI','wyoming':'WY'};
+    // Sort by key length descending so "west virginia" matches before "virginia", etc.
+    const fullStateEntries = Object.entries(fullStateNames).sort((a, b) => b[0].length - a[0].length);
+    const stateFullName = {};
+    fullStateEntries.forEach(([name, abbr]) => { stateFullName[abbr] = name; });
+
+    // "Washington" is the state when the words around it say so ("Washington House targets:", "Washington State",
+    // "Washington: Murray, Cantwell"). On its own it is more often the city ("our Washington office").
+    function washingtonIsState(src, at) {
+        const after = src.substring(at + 10, at + 40), before = src.substring(Math.max(0, at - 12), at);
+        if (/^\s*,?\s*D\.?\s?C\b/i.test(after)) return false;
+        if (/^\s*(state\b|house\b|senate\b|legislat|assembly\b|delegation\b|caucus\b|democrat|republican|targets?\b|reps?\b|sens?\b|representatives?\b|senators?\b|HD\b|SD\b)/i.test(after)) return true;
+        if (/^\s*[:\u2013\u2014-]/.test(after) || /state\s+of\s+$/i.test(before)) return true;
+        return src.trim().length <= 11;      // the word on its own
+    }
+    // "Virginia Foxx", "Georgia Smith": a state name that is the first name of the legislator named right after it
+    function stateNameIsFirstName(src, at, name) {
+        if (!names.first.has(name)) return false;
+        const nx = src.substring(at + name.length).match(/^\s+([A-Z\u00C0-\u00DE][A-Za-z\u00C0-\u024F\u1E00-\u1EFF'-]+)/);
+        return !!nx && names.last.has(stripA(nx[1])) && findByLastName(nx[1], null, name).length > 0;
+    }
+    // Every state named in a piece of text, by full name or by a code in capitals: [{st, at}] in reading order.
+    function statesIn(src) {
+        const out = [];
+        let work = src;
+        for (const [name, abbr] of fullStateEntries) {
+            const re = new RegExp('\\b' + name.replace(/ /g, '\\s+') + '\\b', 'gi');
+            work = work.replace(re, (mm, off) => {
+                if (name === 'washington' && !washingtonIsState(src, off)) return mm;
+                if (stateNameIsFirstName(src, off, name)) return mm;
+                out.push({st: abbr, at: off});
+                return ' '.repeat(mm.length);
+            });
+        }
+        // "SD-5" and "HD 27" are district codes, not South Dakota
+        for (const mm of work.matchAll(/\b([A-Z]{2})\b/g)) {
+            if (!stateAbbrevs.has(mm[1])) continue;
+            if (/^(SD|HD)$/.test(mm[1]) && /^[-\s]?\d/.test(work.substring(mm.index + 2, mm.index + 4))) continue;
+            out.push({st: mm[1], at: mm.index});
+        }
+        return out.sort((a, b) => a.at - b.at);
+    }
+
+    // Detect global state hint from full text (e.g. "Arizona Democratic Legislators")
+    let globalStateHint = null;
+    const textLower = text.toLowerCase();
+    for (const [name, abbr] of Object.entries(stateNames)) {
+        // "West Virginia" is not Virginia
+        const hay = name === 'virginia' ? textLower.replace(/west\s+virginia/g, 'west-va') : textLower;
+        let at = -1, hit = false;
+        while ((at = hay.indexOf(name, at + 1)) !== -1) {
+            const next = hay.charAt(at + name.length);
+            if (!(next === ' ' || next === '\n' || next === '')) continue;
+            // the whole word ("Romaine" is not Maine), and not somebody's first name ("Virginia Foxx")
+            if (at > 0 && /[a-z]/.test(hay.charAt(at - 1))) continue;
+            if (name === 'washington' && !washingtonIsState(text, at)) continue;
+            if (stateNameIsFirstName(text, at, name)) continue;
+            hit = true; break;
+        }
+        if (hit) {
+            // Verify this state has legislators in our DB
+            if (stateLeg[abbr + '-SH'] || stateLeg[abbr + '-SS'] || senators[abbr]) {
+                globalStateHint = abbr;
+                break;
+            }
+        }
+    }
+    // Also check for 2-letter abbreviation appearing prominently (e.g. "AZ Democratic"), in capitals
+    if (!globalStateHint) {
+        for (const m of text.matchAll(/\b([A-Z]{2})\s+(democratic|republican|gop|dem|rep|state|legislat)/gi)) {
+            if (!stateAbbrevs.has(m[1])) continue;
+            // "WA Rep. Randall" and "TX State Sen. West" are targets with their state, not a statement about the
+            // whole email: skip when a legislator's name follows
+            const nm = text.substring(m.index + m[0].length, m.index + m[0].length + 48).match(/^[a-z]*\.?\s+(?:(?:reps?|sens?|representatives?|senators?)\.?\s+)?([A-Z\u00C0-\u00DE][A-Za-z\u00C0-\u024F\u1E00-\u1EFF'-]+)/);
+            if (nm && (names.last.has(stripA(nm[1])) || names.first.has(stripA(nm[1])))) continue;
+            globalStateHint = m[1];
+            break;
+        }
+    }
+    // A two-letter word in front of a district code is a state code if it is one in capitals, or in lower case
+    // when it is not also an everyday word ("wa hd-27" yes, "in HD-27" no)
+    const isCodeNotWord = w => stateAbbrevs.has(w.toUpperCase()) && (w === w.toUpperCase() || !proseStateWord.test(w));
+    // If text contains multiple state names, disable globalStateHint (it would be ambiguous)
+    const statesFoundInText = new Set();
+    {
+        let work = text;
+        for (const [name, abbr] of fullStateEntries) {
+            const re = new RegExp('\\b' + name + '\\b', 'gi');
+            work = work.replace(re, (mm, off) => {
+                if (name === 'washington' && !washingtonIsState(text, off)) return mm;
+                if (stateNameIsFirstName(text, off, name)) return mm;
+                statesFoundInText.add(abbr);
+                return ' '.repeat(mm.length);
+            });
+        }
+    }
+    // Also check for 2-letter abbreviations followed by chamber words
+    for (const m of text.matchAll(/\b([A-Z]{2})\s+(house|senate|rep|sen|legislat|democrat|republican)/gi)) {
+        if (stateAbbrevs.has(m[1])) statesFoundInText.add(m[1]);
+    }
+    if (statesFoundInText.size > 1) globalStateHint = null; // Ambiguous: don't use global hint
+
+    // Does anything in the email point to a state legislature ("State Sen.", "HD-27", "MI-SH-74", "legislators",
+    // "General Assembly", "Arizona House")? If nothing does, "Sen. Padilla (CA)" is the member of Congress. If
+    // something does, the state senator of the same name is a possibility too, and the tool asks which one.
+    let stateLevelEmail = !!globalStateHint
+        || /\b(?:state\s+(?:house|senate|sens?|senators?|reps?|representatives?|legislat\w*|assembly|capitol|lawmakers?)|legislat(?:ure|ures|ors?|ive)|general\s+assembly|assembly(?:wo)?m[ae]n|assemblymembers?|statehouse|delegates?|(?:house|senate|legislative)\s+district)\b|\bdel\./i.test(text)
+        || /\b(?:HD|SD|LD)[-\s]?\d|\b[A-Z]{2}[-\s]?S[HS][-\s]?\d/.test(text);
+    if (!stateLevelEmail) {
+        const chamberAfter = '\\s+(?:state\\s+)?(?:house|senate|assembly)\\b';
+        stateLevelEmail = new RegExp('\\b(?:' + fullStateEntries.map(([name]) => name.replace(/ /g, '\\s+')).join('|') + ')' + chamberAfter, 'i').test(text)
+            || [...text.matchAll(new RegExp('\\b([A-Z]{2})' + chamberAfter, 'gi'))].some(m => m[1] === m[1].toUpperCase() && stateAbbrevs.has(m[1]));
+    }
+
+    // The name written right after a district code on the same line, up to the next comma ("HD-27 Jinkins",
+    // "HD-62 St. Germaine", "Hillsborough-41 M. Foss")
+    const nameRun = '((?:[A-Za-z\u00C0-\u024F\u1E00-\u1EFF][A-Za-z\u00C0-\u024F\u1E00-\u1EFF\'\u2019-]*\\.?\\s+)*[A-Za-z\u00C0-\u024F\u1E00-\u1EFF][A-Za-z\u00C0-\u024F\u1E00-\u1EFF\'\u2019-]+)';
+    function nameAfter(src, end) {
+        let le = src.indexOf('\n', end); if (le === -1) le = src.length;
+        const m = src.substring(end, le).split(/[,;]/)[0].match(new RegExp('^[\\s:\u2013\u2014-]+' + nameRun));
+        return m ? m[1].trim() : null;
+    }
+    // ...or right before it ("Jinkins HD-27"): up to three capitalised words
+    const capWord = '[A-Z\u00C0-\u00DE][A-Za-z\u00C0-\u024F\u1E00-\u1EFF\'\u2019-]+';
+    function nameBefore(src, start) {
+        const ls = src.lastIndexOf('\n', start - 1) + 1;
+        const m = src.substring(ls, start).split(/[,;]/).pop().match(new RegExp('((?:' + capWord + '\\s+){0,2}' + capWord + ')[\\s:\u2013\u2014-]*$'));
+        return m ? m[1].trim() : null;
+    }
+    const distSkip = new Set(['the','and','for','with','from','our','that','this','will','are','state','house','senate','district','rep','representative','senator','call','target','targets','alabama','arizona','california','illinois','indiana','maryland','michigan','minnesota','ohio','oklahoma','oregon','texas','wisconsin','north','south','west','new','jersey','mexico','york','carolina','dakota','pennsylvania']);
+    // Members of a district who are named in the words written next to its code. The whole last name counts first
+    // ("De Boer", "St. Germaine", "La Rue Hatch", and "Peters" is not Peterson); failing that, a first name or the
+    // start of a name, as before.
+    const plainName = n => stripA(n).replace(/[.'\u2019]/g, '').replace(/[\s-]+/g, ' ').trim();
+    function membersNamed(list, nameWords, get) {
+        const q = ' ' + plainName(nameWords) + ' ';
+        const whole = list.filter(x => { const ln = plainName(get(x).l).replace(/ (?:jr|sr|ii|iii|iv)$/, ''); return !!ln && q.includes(' ' + ln + ' '); });
+        if (whole.length) return whole;
+        const ws = q.trim().split(' ').filter(w => w.length >= 2 && !distSkip.has(w) && !/^(?:hd|sd|cd)$/.test(w));
+        return list.filter(x => {
+            const leg = get(x), ln = plainName(leg.l), fn = plainName(leg.f);
+            return ws.some(w => ln === w || fn === w || (w.length >= 3 && (ln.split(' ').includes(w) || ln.startsWith(w) || fn.startsWith(w))));
+        });
+    }
+
+    // The state for a district written without one: the state named on the same line ("Alabama House targets: HD-27",
+    // "HD-27 (WA)"), else the nearest line above that names one state and is a heading or another coded target,
+    // else the one state the whole email is about.
+    const legWordRe = /\b(house|senate|assembly|legislat\w*|delegat\w*|caucus|targets?|reps?|sens?|representatives?|senators?|districts?)\b|\b(?:HD|SD|SH|SS)[-\s]?\d|:\s*$/i;
+    function stateForBareCode(codeStart, codeEnd) {
+        const src = codeText;
+        const ls = src.lastIndexOf('\n', codeStart - 1) + 1;
+        let le = src.indexOf('\n', codeEnd); if (le === -1) le = src.length;
+        const here = statesIn(src.substring(ls, le)).map(x => ({st: x.st, at: x.at + ls})).filter(x => x.at < codeStart || x.at >= codeEnd);
+        if (here.length) {
+            const before = here.filter(x => x.at < codeStart);
+            return (before.length ? before[before.length - 1] : here[0]).st;
+        }
+        let p = ls - 1, hops = 0;
+        while (p > 0 && hops < 60) {
+            const s0 = src.lastIndexOf('\n', p - 1) + 1, line = src.substring(s0, p);
+            if (line.trim()) {
+                hops++;
+                const sts = [...new Set(statesIn(line).map(x => x.st))];
+                if (sts.length === 1 && legWordRe.test(line.trim())) return sts[0];
+                if (sts.length > 1) break;
+            }
+            p = s0 - 1;
+        }
+        return globalStateHint;
+    }
 
     // 1. Nicknames (AOC, etc.)
     for (let nick in nicknames) {
@@ -2566,154 +2936,292 @@ function extractTargets(text) {
             const n = nicknames[nick];
             if (n.type === 'house' && house[n.st]) {
                 const rep = house[n.st].find(h => h.d === n.d);
-                if (rep) {
-                    const cdPad = house[n.st].reduce((mx, r) => Math.max(mx, parseInt(r.d) || 0), 0) >= 100 ? 3 : 2;
-                    addIfNew({state:n.st, target:`CD${String(n.d).padStart(cdPad,'0')}`, distNum:n.d, first:rep.f, last:rep.l, title:getUSHouseTitle(n.st, n.d, rep.l), phone:rep.p, pronunciation:'', level:`US House ${n.st}${n.d}`});
-                }
+                if (rep && !isVacant(rep)) addIfNew(houseEntry(n.st, rep));
             }
         }
     }
 
-    // 2. State legislature district codes: MI-SH-74, IL-SS-21, NC-SH-1, OK-SH-29
-    for (let m of text.matchAll(/([A-Z]{2})[-\s]?(SH|SS)[-\s]?(\d+[A-Za-z]?)/gi)) {
-        const st = m[1].toUpperCase(), chamber = m[2].toUpperCase(), dist = m[3];
-        const key = `${st}-${chamber}`;
-        if (stateLeg[key]) {
-            let legs = stateLeg[key].filter(l => l.d.toUpperCase() === dist.toUpperCase());
-            // Check for name after district code to filter multi-member districts
-            if (legs.length > 1) {
-                const afterMatch = text.substring(m.index + m[0].length, m.index + m[0].length + 80);
-                const nameAfter = afterMatch.match(/^\s+([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+)*)/);
-                if (nameAfter) {
-                    const nameWords = nameAfter[1].trim().split(/\s+/);
-                    const filtered = legs.filter(leg => nameWords.some(w => 
-                        leg.l.toLowerCase() === w.toLowerCase() || leg.f.toLowerCase() === w.toLowerCase() ||
-                        leg.l.toLowerCase().startsWith(w.toLowerCase()) || leg.f.toLowerCase().startsWith(w.toLowerCase())
-                    ));
-                    if (filtered.length) legs = filtered;
+    // 1.5 Districts with a name instead of a number: "VT HD Chittenden-1", "MA 9th Middlesex", "Hillsborough-41
+    // Foss", "MA-SS-Cape and Islands", "AK SD-C". They are found first and taken out of the text the later steps
+    // read, so "MA 2nd Middlesex" is not also read as the 2nd congressional district and "Chittenden" is not looked
+    // up as somebody's last name.
+    const namedIdx = namedDistrictIndex();
+    // loose: src is a detail written next to a name ("(Chittenden-1)", "(Essex)"); any written form counts there.
+    function namedDistrictsIn(src, loose) {
+        const hits = [];
+        if (!namedIdx.quick) return hits;
+        const lower = src.toLowerCase();
+        const alaska = /\b(?:AK|Alaska)\b/.test(src) || (loose && /(?:^|[^A-Za-z])S[DS][-\s]?[A-T](?![A-Za-z0-9])/i.test(src));
+        if (!alaska && !namedIdx.quick.test(lower)) return hits;
+        const taken = [];
+        for (const e of namedIdx.list) {
+            if (e.letter ? !alaska : lower.indexOf(e.anchor || e.words[0]) === -1) continue;
+            for (const m of src.matchAll(e.re)) {
+                const start = m.index + m[1].length, end = m.index + m[0].length;
+                if (taken.some(t => start < t[1] && end > t[0])) continue;
+                taken.push([start, end]);
+                const prefix = (m[2] || '').toLowerCase(), sep = m[3] || '', written = m[4];
+                const chamber = /^(?:hd|sh|house)/.test(prefix) ? 'SH' : (/^(?:sd|ss|senate)/.test(prefix) ? 'SS' : null);
+                if (chamber && !e.places.some(pl => pl.ch === chamber)) continue;
+                // the state written right before it: "VT Chittenden 1", "Vermont HD Chittenden-1", "MA-SH-9th Middlesex"
+                const before = src.substring(Math.max(0, start - 24), start);
+                const codeBefore = before.match(/(?:^|[^A-Za-z])([A-Za-z]{2})[-\s.:,]*$/);
+                const fullBefore = before.match(new RegExp('(?:^|[^A-Za-z])' + stateFullName[e.st].replace(/ /g, '\\s+') + '[-\\s.:,]*$', 'i'));
+                let stLen = 0;
+                if (codeBefore && codeBefore[1].toUpperCase() === e.st && isCodeNotWord(codeBefore[1])) stLen = codeBefore[0].length - (/^[A-Za-z]/.test(codeBefore[0]) ? 0 : 1);
+                else if (fullBefore) stLen = fullBefore[0].length - (/^[A-Za-z]/.test(fullBefore[0]) ? 0 : 1);
+                let ok;
+                if (loose) ok = !e.letter || !!prefix;
+                else {
+                    // "9th Middlesex" and "Chittenden-1" are plain enough on their own. "Chittenden 1", "Third
+                    // Middlesex" and "Cape and Islands" need "HD"/"SD" in front, their state in front, or an email
+                    // that is about that state. A one-word name ("Essex") or a letter ("C") needs more still.
+                    const strongForm = /^\d+(?:st|nd|rd|th)(?![A-Za-z])/i.test(written) || /-\d+$/.test(written);
+                    // "Chittenden 25 patches": a number that starts a quantity is not a district
+                    if (!strongForm && /\d$/.test(written) && /^[ \t]+[a-z]/.test(src.substring(end, end + 12))) continue;
+                    const inContext = () => stateForBareCode(start, end) === e.st;
+                    // ...or the name of a member of that district right next to it ("Third Middlesex Barrett")
+                    const memberNamed = () => {
+                        const q = ' ' + plainName([nameAfter(src, end), nameBefore(src, start - stLen)].filter(Boolean).join(' ')) + ' ';
+                        return q.length > 2 && e.places.some(pl => stateLeg[pl.key].some(l => String(l.d) === pl.d && !isVacant(l) && q.includes(' ' + plainName(l.l) + ' ')));
+                    };
+                    if (e.letter) ok = sep.length > 0 && (stLen > 0 || inContext());
+                    else if (e.single) {
+                        const ls = src.lastIndexOf('\n', start - 1) + 1; let le = src.indexOf('\n', end); if (le === -1) le = src.length;
+                        const alone = src.substring(ls, le).replace(/^[\s\d.)*\u2022-]+/, '').replace(/[\s,;.]+$/, '').length === written.length;
+                        ok = !!prefix || ((stLen > 0 || (alone && inContext())) && !findByLastName(written, e.st, null).length) || memberNamed();
+                    }
+                    else ok = strongForm || !!prefix || stLen > 0 || inContext() || memberNamed();
                 }
+                if (!ok) continue;
+                hits.push({start, end, nameStart: end - written.length, fullStart: start - stLen, st: e.st, chamber, places: e.places});
             }
-            legs.forEach(leg => {
-                const prefix = chamber === 'SS' ? 'SD' : 'HD';
-                const maxDist = stateLeg[key].reduce((mx, l) => Math.max(mx, parseInt(l.d) || 0), 0);
-                const padLen = maxDist >= 100 ? 3 : 2;
-                const paddedDist = padDist(dist, padLen);
-                const entry = {state:st, target:`${prefix}${paddedDist}`, distNum:dist, chamberType:chamber, first:leg.f, last:leg.l, title:getStateLegTitle(`${st}-${chamber}`, dist, leg.l, leg.pos), phone:leg.p, pronunciation:'', level:`${st} ${chamber === 'SS' ? 'State Senate' : 'State House'} D-${dist}`};
-                if (leg.pos) entry.flop = leg.pos;
-                addIfNew(entry);
-            });
         }
+        return hits.sort((a, b) => a.start - b.start);
+    }
+    // Is the email about members of Congress as well as state legislators? A congressional district code, "(R-OK)",
+    // "Congressman", or a name only a member of Congress has. Looked at once, and only when it matters.
+    let congressMemo = null;
+    function emailNamesCongress() {
+        if (found.some(r => r.level.startsWith('US'))) return true;
+        if (congressMemo === null) {
+            congressMemo = /\(\s*(?:D|R|I|DFL|Dem|Rep|GOP|Ind)\.?\s*[-\u2013,\/]\s*[A-Z]{2}\b|\bcongress|\bU\.?S\.?\s+(?:house|senate|sens?|reps?)\b/i.test(text)
+                || [...new Set(text.match(/\b[A-Z][A-Za-z'-]{2,}\b/g) || [])].some(w => {
+                    if (!names.last.has(stripA(w))) return false;
+                    const who = findByLastName(w, null, null);
+                    return who.length > 0 && who.every(r => r.level.startsWith('US'));
+                });
+        }
+        return congressMemo;
+    }
+    const namedHits = namedDistrictsIn(cleanRaw, false);
+    if (namedHits.length || (opts && opts.stateLevel)) stateLevelEmail = true;
+    const NAMED = '\uE000';      // stands in for a named district in the text the name reader gets
+    const overlay = (str, ch) => { let out = str; namedHits.forEach(h => { out = out.substring(0, h.start) + ch.repeat(h.end - h.start) + out.substring(h.end); }); return out; };
+    const noParens = overlay(noParensRaw, ' '), cleanText = overlay(cleanRaw, ' '), nameText = overlay(text, NAMED);
+    codeText = overlay(text, ' ');
+    const chamberWords = line => { const sen = /\b(?:senate|sens?|senators?)\b/i.test(line), hou = /\b(?:house|reps?|representatives?)\b/i.test(line); return sen === hou ? null : (sen ? 'SS' : 'SH'); };
+    for (const h of namedHits) {
+        let places = h.chamber ? h.places.filter(pl => pl.ch === h.chamber) : h.places;
+        if (places.length > 1) {
+            // Which chamber: the words on the line ("Sen. Hardy, Addison-1"), else the nearest heading above
+            // ("Vermont Senate targets:"), else the way it is written ("3rd Middlesex" is the House district,
+            // "Third Middlesex" the Senate district).
+            const ls = codeText.lastIndexOf('\n', h.start - 1) + 1;
+            let le = codeText.indexOf('\n', h.end); if (le === -1) le = codeText.length;
+            let ch = chamberWords(codeText.substring(ls, le));
+            for (let pos = ls - 1, hops = 0; !ch && pos > 0 && hops < 60; hops++) {
+                const s0 = codeText.lastIndexOf('\n', pos - 1) + 1, line = codeText.substring(s0, pos).trim();
+                if (/:$/.test(line)) { ch = chamberWords(line); break; }
+                pos = s0 - 1;
+            }
+            const written = plainName(text.substring(h.nameStart, h.end));
+            const asWritten = places.filter(pl => plainName(pl.d) === written);
+            if (ch && places.some(pl => pl.ch === ch)) places = places.filter(pl => pl.ch === ch);
+            else if (asWritten.length === 1) places = asWritten;
+        }
+        let members = [];
+        places.forEach(pl => stateLeg[pl.key].filter(l => String(l.d) === pl.d).forEach(leg => members.push({key: pl.key, leg})));
+        const nm = [nameAfter(cleanText, h.end), nameBefore(cleanText, h.fullStart)].filter(Boolean).join(' ');
+        if (nm && members.length > 1) { const named = membersNamed(members, nm, x => x.leg); if (named.length) members = named; }
+        const label = `${h.st} ${places.length === 1 ? (places[0].ch === 'SS' ? 'SD ' : 'HD ') : ''}${places[0].d}`;
+        if (new Set(members.map(x => x.key)).size > 1) {
+            // the same name in both chambers and nothing says which: ask
+            const people = members.filter(x => !isVacant(x.leg)).map(x => legEntry(x.key, x.leg));
+            if (people.length && !people.every(pp => alreadyFound.has(personKey(pp)))) {
+                const sig = people.map(personKey).sort().join('\n');
+                if (!ambiguous.some(a => a.sig === sig)) ambiguous.push({context: label, candidates: people, sig});
+            }
+            continue;
+        }
+        members.forEach(({key, leg}) => { if (isVacant(leg)) vacantNote(label); else addByCode(legEntry(key, leg), h.start, !!nm); });
+    }
+
+    // 2. State legislature district codes: MI-SH-74, IL-SS-21, NC-SH-1, OK-SH-29
+    // The state has to start a word and stand apart from the chamber code ("MI-SH-74", "MI SH 74"); run together it
+    // has to be in capitals with the number attached ("MISH74"). Without that, "pass 2 bills" was read as PA-SS-2
+    // and "miss 3 calls" as MI-SS-3.
+    const legCodeSpaced = /\b([A-Z]{2})[-\s](SH|SS)[-\s]?(\d+[A-Za-z]?)(?![A-Za-z0-9])/gi;
+    const legCodeJoined = /\b([A-Z]{2})(SH|SS)-?(\d+[A-Za-z]?)(?![A-Za-z0-9])/g;
+    const legCodes = [...codeText.matchAll(legCodeSpaced), ...codeText.matchAll(legCodeJoined)].sort((a, b) => a.index - b.index);
+    for (const m of legCodes) {
+        if (m[0].indexOf('\n') !== -1) continue;       // a code never runs across a line break
+        const st = m[1].toUpperCase(), chamber = m[2].toUpperCase(), dist = normDist(m[3]);
+        const key = `${st}-${chamber}`;
+        if (!stateLeg[key]) continue;
+        let legs = stateLeg[key].filter(l => l.d.toUpperCase() === dist);
+        if (!legs.length) { addNote(`${st}-${chamber}-${dist}: there is no such district in this tool's data.`); continue; }
+        // Check for name after district code to filter multi-member districts
+        const nm = nameAfter(codeText, m.index + m[0].length);
+        if (legs.length > 1 && nm) {
+            const filtered = membersNamed(legs, nm, x => x);
+            if (filtered.length) legs = filtered;
+        }
+        legs.forEach(leg => { if (isVacant(leg)) vacantNote(`${st}-${chamber}-${dist}`); else addByCode(legEntry(key, leg), m.index, !!nm); });
     }
 
     // 2.5 HD/SD prefix patterns: "HD-27", "WA HD-27", "HD 27 Jinkins", "SD-5"
     // These look up directly in state legislature data
     for (let m of cleanText.matchAll(/\b(?:([A-Z]{2})\s+)?(HD|SD)[-\s]?(\d{1,3}[A-Za-z]?)\b/gi)) {
-        const stHint = m[1] ? m[1].toUpperCase() : null;
+        // A state code in front of the district. A lower-case everyday word is not one ("in HD-27", "or HD-28"),
+        // and neither is any other two-letter word ("to HD-30").
+        // (nothing here runs across a line break: a line that ends in "SD" above a line that starts with a number
+        // is not a Senate district, and a state at the end of the line above is not this code's state)
+        if (/\n/.test(m[0].substring(m[0].search(/(?:HD|SD)[-\s]?\d/i)))) continue;
+        const stHint = m[1] && isCodeNotWord(m[1]) && m[0].indexOf('\n') === -1 ? m[1].toUpperCase() : null;
         const prefix = m[2].toUpperCase();
-        const dist = m[3];
+        const dist = normDist(m[3]);
         const chamber = prefix === 'HD' ? 'SH' : 'SS';
-        
-        // Check if there's a name before or after the district code
-        const beforeMatch = text.substring(Math.max(0, m.index - 80), m.index);
-        const afterMatch = text.substring(m.index + m[0].length, m.index + m[0].length + 80);
-        const nameAfter = afterMatch.match(/^\s+([A-Za-z\u00C0-\u024F][A-Za-z\u00C0-\u024F'-]+(?:\s+[A-Za-z\u00C0-\u024F][A-Za-z\u00C0-\u024F'-]+)*)/);
-        const nameBefore = beforeMatch.match(/([A-Za-z\u00C0-\u024F][A-Za-z\u00C0-\u024F'-]+(?:\s+[A-Za-z\u00C0-\u024F][A-Za-z\u00C0-\u024F'-]+)*)\s*$/);
-        const nameContext = nameAfter ? nameAfter[1].trim() : (nameBefore ? nameBefore[1].trim() : null);
-        // Filter out common non-name words from name context
-        const distSkip = new Set(['the','and','for','with','from','our','that','this','will','are','state','house','senate','district','rep','representative','senator','call','target','targets','alabama','arizona','california','illinois','indiana','maryland','michigan','minnesota','ohio','oklahoma','oregon','texas','wisconsin','north','south','west','new','jersey','mexico','york','carolina','dakota','pennsylvania']);
-        const nameContextWords = nameContext ? nameContext.split(/\s+/).filter(w => !distSkip.has(w.toLowerCase()) && !/^(HD|SD|CD)$/i.test(w) && w.length >= 2) : [];
-        
+        const codeEnd = m.index + m[0].length;
+        const codeStart = stHint ? m.index : codeEnd - m[0].replace(/^[A-Za-z]{2}\s+(?=(?:HD|SD)[-\s]?\d)/i, '').length;
+
+        // Check if there's a name before or after the district code (same line, same comma-separated item)
+        const nameContext = [nameAfter(cleanText, codeEnd), nameBefore(cleanText, codeStart)].filter(Boolean).join(' ');
+
         // Collect all matching legs across states, then filter by name if available
         const allMatches = [];
         for (let key in stateLeg) {
             const [st, ch] = key.split('-');
             if (ch !== chamber) continue;
             if (stHint && st !== stHint) continue;
-            let legs = stateLeg[key].filter(l => l.d.toUpperCase() === dist.toUpperCase());
-            if (legs.length) {
-                legs.forEach(leg => allMatches.push({key, st, leg}));
-            }
+            stateLeg[key].filter(l => l.d.toUpperCase() === dist).forEach(leg => allMatches.push({key, st, leg}));
         }
-        
-        // If name context is present and there are multiple state matches, filter by name
+        if (!allMatches.length) {
+            if (stHint && m[1] === stHint) addNote(`${stHint} ${prefix}-${dist}: there is no such district in this tool's data.`);
+            continue;
+        }
+
+        // If name context is present and there are multiple matches, filter by name
         let finalMatches = allMatches;
-        const sA = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-        if (nameContextWords.length > 0 && allMatches.length > 1) {
-            const nameFiltered = allMatches.filter(({leg}) => {
-                return nameContextWords.some(w => {
-                    const wn = sA(w.toLowerCase()), ln = sA(leg.l.toLowerCase()), fn = sA(leg.f.toLowerCase());
-                    return ln === wn || fn === wn ||
-                        (wn.length >= 3 && ln.startsWith(wn)) ||
-                        (wn.length >= 3 && fn.startsWith(wn));
-                });
-            });
+        if (nameContext && allMatches.length > 1) {
+            const nameFiltered = membersNamed(allMatches, nameContext, x => x.leg);
             if (nameFiltered.length > 0) finalMatches = nameFiltered;
         }
-        
-        finalMatches.forEach(({key, st, leg}) => {
-            const maxDist = stateLeg[key].reduce((mx, l) => Math.max(mx, parseInt(l.d) || 0), 0);
-            const padLen = maxDist >= 100 ? 3 : 2;
-            const paddedDist = padDist(dist, padLen);
-            const entry = {state:st, target:`${prefix}${paddedDist}`, distNum:dist, chamberType:chamber, first:leg.f, last:leg.l, title:getStateLegTitle(key, dist, leg.l, leg.pos), phone:leg.p, pronunciation:'', level:`${st} ${chamber === 'SS' ? 'State Senate' : 'State House'} D-${dist}`};
-            if (leg.pos) entry.flop = leg.pos;
-            addIfNew(entry);
-        });
+        // No state in the code and more than one state has this district: use the state the email points to.
+        // If there is none, ask which state is meant. (This used to add the district in every state.)
+        if (!stHint && new Set(finalMatches.map(x => x.st)).size > 1) {
+            const ctx = stateForBareCode(codeStart, codeEnd);
+            if (ctx && finalMatches.some(x => x.st === ctx)) {
+                finalMatches = finalMatches.filter(x => x.st === ctx);
+            } else {
+                const people = finalMatches.filter(x => !isVacant(x.leg)).map(x => legEntry(x.key, x.leg));
+                if (people.length && !people.some(p => alreadyFound.has(personKey(p)))) {
+                    const sig = people.map(personKey).sort().join('\n');
+                    if (!ambiguous.some(a => a.sig === sig)) ambiguous.push({context: `${prefix}-${dist}`, candidates: people, sig, addAll: true});
+                }
+                continue;
+            }
+        }
+        finalMatches.forEach(({key, st, leg}) => { if (isVacant(leg)) vacantNote(`${st} ${prefix}-${dist}`); else addByCode(legEntry(key, leg), m.index, !!nameContext); });
     }
 
     // 3. US House district codes: CA-11, NY-14, FL-26
-    // Also catches patterns like "FL 26 mario" or "FL-26 Diaz-Balart"
+    // Also catches patterns like "FL 26 mario" or "FL-26 Diaz-Balart", the tool's own "TX CD18", and "NY-18th"
     // State codes that are also everyday words, and what follows a number when it is part of a sentence
     // ("in 2 weeks", "in 2-3 days", "in 5 business days", "or 2 more", "in 3 states"). Used in the loop below.
     const proseWordRe = /^(IN|OR|ME|OK|HI|OH)$/;
-    const proseAfterNumberRe = /^(?:\.\d+)?\+?(?:[-–]\d+(?:\.\d+)?|\s+(?:to|or|and)\s+\d+(?:\.\d+)?)?\s*(?:(?:more|full|extra|additional|business|working|calendar|key|different|separate|other|new|short|long|whole|consecutive|straight)\s+)?(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|nights?|weeks?|wks?|months?|years?|yrs?|times?|more|of|states|districts|offices|rounds|phases|waves|batches|targets|members|names|people|others|options|scripts|versions|parts|groups|steps|places|areas|markets|counties|seats)\b/i;
-    for (let m of cleanText.matchAll(/\b([A-Z]{2})[-\s]?(\d{1,2})\b/gi)) {
+    const proseAfterNumberRe = /^(?:\.\d+)?\+?(?:[-\u2013]\d+(?:\.\d+)?|\s+(?:to|or|and)\s+\d+(?:\.\d+)?)?\s*(?:(?:more|full|extra|additional|business|working|calendar|key|different|separate|other|new|short|long|whole|consecutive|straight)\s+)?(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|nights?|weeks?|wks?|months?|years?|yrs?|times?|more|of|states|districts|offices|rounds|phases|waves|batches|targets|members|names|people|others|options|scripts|versions|parts|groups|steps|places|areas|markets|counties|seats)\b/i;
+    // One written code checked against the data: {rep, vacant} for a seat that exists, 'prose' for a phrase like
+    // "in 2 weeks", null for anything else. src is the text the code was found in.
+    function houseCodeAt(m, src) {
         const st = m[1].toUpperCase(), dist = m[2];
-        const distNorm = String(parseInt(dist)); // strip leading zeros: "04" → "4"
+        // A code never runs across a line break: "...VT-AL" above "1. Rep. Vindman" is not AL-1, and "Collins ME"
+        // above "2 days" is not ME-2. (Both used to add a member of Congress nobody had listed.)
+        if (m[0].indexOf('\n') !== -1) return null;
         // Skip if the code in front of the number is a chamber code (SH/SS/HD/SD), as in "MI-SH-74" or "HD-27"
         // (already caught above). Test the matched code itself, not the text around it: a wider lookback also
         // hit ordinary words ending in "ss"/"sh" (Ross, Walsh, Congress) and silently dropped the next target.
-        if (/^(SH|SS|HD|SD)$/.test(st)) continue;
-        // Skip if this match sits right after an open paren (metadata, not a target).
-        // m.index is a position in cleanText, so search cleanText. The original text is longer wherever a
-        // parenthetical or pipe segment was removed, and searching it at this position could land on an earlier
-        // "(FL-07)" and silently drop a later "FL-15". Closed parentheticals are already gone from cleanText,
-        // so this only catches a paren that was never closed.
-        const matchStr = st + dist; // what we matched (approx)
-        const origIdx = cleanText.indexOf('(' + st, Math.max(0, m.index - 5));
-        if (origIdx !== -1 && origIdx < m.index + 5) {
-            // Found an open paren right before this state code — it was parenthetical
-            continue;
+        if (/^(SH|SS|HD|SD)$/.test(st)) return null;
+        if (!house[st]) return null;
+        // "in 2nd place": an ordinal counts only after a state code in capitals
+        if (m[3] && m[1] !== st) return null;
+        // "MA 9th Berkshire" is a state district (one that is not on file), not the 9th congressional district
+        if (m[3]) {
+            const county = src.substring(m.index + m[0].length).match(/^\s+([A-Za-z]+)/);
+            if (county && namedIdx.countyWords[st] && namedIdx.countyWords[st].has(county[1].toLowerCase())) return null;
         }
-        if (house[st]) {
-            const rep = house[st].find(h => h.d === distNorm);
-            if (rep) {
-                // Skip an everyday word that is also a state code when it is plainly part of a sentence:
-                // "in 2 weeks", "in 5 days", "1 or 2 days", "give me 2 more days", "OK 3 days works".
-                // Only for these six words, only when a space (not a hyphen) separates word and number, and only
-                // when a time or quantity word follows the number, or a lower-case "or" sits between two numbers
-                // ("1 or 2"). A real code is followed by a name, a comma or the end of the line, and "IN-5" is
-                // never skipped. The match is also kept when that member is named anywhere in the email.
-                if (proseWordRe.test(st) && /^[A-Za-z]{2}\s/.test(m[0])) {
-                    const rest = cleanText.substring(m.index + m[0].length, m.index + m[0].length + 60);
-                    const orBetweenNumbers = m[1] === 'or' && /\d\s+$/.test(cleanText.substring(Math.max(0, m.index - 4), m.index));
-                    if (proseAfterNumberRe.test(rest) || orBetweenNumbers) {
-                        const after = rest.trim().toLowerCase();
-                        const nameFollows = [rep.l, rep.f].some(n => n && after.startsWith(n.toLowerCase()) && !/[a-z]/.test(after.charAt(n.length)));
-                        const namedInEmail = !!rep.l && new RegExp('\\b' + rep.l.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'i').test(text);
-                        if (!nameFollows && !namedInEmail) continue;
-                    }
-                }
-                const cdPad = house[st].reduce((mx, r) => Math.max(mx, parseInt(r.d) || 0), 0) >= 100 ? 3 : 2;
-                addIfNew({state:st, target:`CD${String(distNorm).padStart(cdPad,'0')}`, distNum:distNorm, first:rep.f, last:rep.l, title:getUSHouseTitle(st, distNorm, rep.l), phone:rep.p, pronunciation:'', level:`US House ${st}${distNorm}`});
+        const distNorm = String(parseInt(dist)); // strip leading zeros: "04" -> "4"
+        const rep = houseSeat(st, distNorm);
+        if (!rep) return null;
+        // "AK-1" for an at-large seat only in capitals
+        if (rep.d !== distNorm && m[1] !== st) return null;
+        // Skip an everyday word that is also a state code when it is plainly part of a sentence:
+        // "in 2 weeks", "in 5 days", "1 or 2 days", "give me 2 more days", "OK 3 days works".
+        // Only for these six words, only when a space (not a hyphen) separates word and number, and only
+        // when a time or quantity word follows the number, or a lower-case "or" sits between two numbers
+        // ("1 or 2"). A real code is followed by a name, a comma or the end of the line, and "IN-5" is
+        // never skipped. The match is also kept when that member is named anywhere in the email.
+        if (proseWordRe.test(st) && /^[A-Za-z]{2}\s/.test(m[0])) {
+            const rest = src.substring(m.index + m[0].length, m.index + m[0].length + 60);
+            const orBetweenNumbers = m[1] === 'or' && /\d\s+$/.test(src.substring(Math.max(0, m.index - 4), m.index));
+            if (proseAfterNumberRe.test(rest) || orBetweenNumbers) {
+                const after = rest.trim().toLowerCase();
+                const nameFollows = [rep.l, rep.f].some(n => n && after.startsWith(n.toLowerCase()) && !/[a-z]/.test(after.charAt(n.length)));
+                const namedInEmail = !!rep.l && new RegExp('\\b' + rep.l.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'i').test(text);
+                if (!nameFollows && !namedInEmail) return 'prose';
             }
         }
+        return {st, rep, vacant: isVacant(rep)};
     }
+    const houseCodeRe = /\b([A-Z]{2})[-\s]?(?:CD[-\s]?)?(\d{1,2})(st|nd|rd|th)?\b/gi;
+    // Codes inside "| ... |" table cells count here ("Ross | NC-02 | D"); codes in parentheses stay details of a name.
+    for (let m of noParens.matchAll(houseCodeRe)) {
+        const st = m[1].toUpperCase();
+        // Skip if this match sits right after an open paren (metadata, not a target). Closed parentheticals are
+        // already blanked out, so this only catches a paren that was never closed.
+        const origIdx = noParens.indexOf('(' + st, Math.max(0, m.index - 5));
+        if (origIdx !== -1 && origIdx < m.index + 5) continue;
+        const hit = houseCodeAt(m, noParens);
+        if (!hit || hit === 'prose') {
+            // a code in capitals with a hyphen that names no seat ("TX-99") is worth a word to the user
+            // (not "AR-15", "AK-47" or "MS-13", which are not districts at all)
+            if (!hit && /^[A-Z]{2}-\d{1,2}$/.test(m[0]) && house[st] && !/^(SH|SS|HD|SD)$/.test(st) && !/^(AR-15|AK-47|MS-13)$/.test(m[0])) addNote(`${m[0]}: there is no such district in this tool's data.`);
+            continue;
+        }
+        if (hit.vacant) { vacantNote(`${st}-${String(parseInt(m[2]))}`); continue; }
+        addByCode(houseEntry(st, hit.rep), m.index, !!(nameAfter(cleanText, m.index + m[0].length) || nameBefore(cleanText, m.index)));
+    }
+    // At-large seats written out: "AK-AL", "WY At-Large", "Delaware at-large"
+    const atLargeSeat = st => (house[st] && house[st].length === 1 && house[st][0].d === 'AL') ? house[st][0] : null;
+    const atLargeHits = [];
+    for (const m of noParens.matchAll(/\b([A-Z]{2})-AL\b/gi)) atLargeHits.push({st: m[1].toUpperCase(), at: m.index});
+    for (const m of noParens.matchAll(/\b([A-Z]{2})(?:'s|\u2019s)?[ \t]+at[- \t]large\b/gi)) if (m[1] === m[1].toUpperCase()) atLargeHits.push({st: m[1], at: m.index});
+    for (const [name, abbr] of fullStateEntries) {
+        if (!atLargeSeat(abbr)) continue;
+        for (const m of noParens.matchAll(new RegExp('\\b' + name.replace(/ /g, '\\s+') + '(?:\'s|\u2019s)?\\s+at[-\\s]large\\b', 'gi'))) atLargeHits.push({st: abbr, at: m.index});
+    }
+    atLargeHits.sort((a, b) => a.at - b.at).forEach(h => {
+        const rep = atLargeSeat(h.st);
+        if (!rep) return;
+        if (isVacant(rep)) vacantNote(`${h.st}-AL`); else addIfNew(houseEntry(h.st, rep));
+    });
 
     // 3.5 Alphanumeric district codes: "MN 13A", "MN-13A", "MN 13A Demuth", "13A Demuth"
     // Handles states like MN with districts like 13A, 67B
     // Pattern A: State + alphanumeric district (e.g. "MN 13A")
     for (let m of cleanText.matchAll(/\b([A-Z]{2})[-\s]?(\d{1,3}[A-Za-z])\b/gi)) {
-        const st = m[1].toUpperCase(), dist = m[2].toUpperCase();
+        if (m[0].indexOf('\n') !== -1) continue;
+        const st = m[1].toUpperCase(), dist = normDist(m[2]);
         // Skip if the code in front of the district is a chamber code (SH/SS/HD/SD); see the note in step 3
         if (/^(SH|SS|HD|SD)$/.test(st)) continue;
         // Look up in state house data
@@ -2723,48 +3231,65 @@ function extractTargets(text) {
             let legs = stateLeg[key].filter(l => l.d.toUpperCase() === dist);
             if (!legs.length) continue;
             // Check for name after to filter
-            const afterMatch = text.substring(m.index + m[0].length, m.index + m[0].length + 80);
-            const nameAfter = afterMatch.match(/^\s+([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+)*)/);
-            if (nameAfter && legs.length > 1) {
-                const nameWords = nameAfter[1].trim().split(/\s+/);
-                const filtered = legs.filter(leg => nameWords.some(w =>
-                    leg.l.toLowerCase() === w.toLowerCase() || leg.f.toLowerCase() === w.toLowerCase() ||
-                    leg.l.toLowerCase().startsWith(w.toLowerCase()) || leg.f.toLowerCase().startsWith(w.toLowerCase())
-                ));
+            const nm = legs.length > 1 ? nameAfter(cleanText, m.index + m[0].length) : null;
+            if (nm) {
+                const filtered = membersNamed(legs, nm, x => x);
                 if (filtered.length) legs = filtered;
             }
-            const prefix = ch === 'SS' ? 'SD' : 'HD';
-            legs.forEach(leg => {
-                const entry = {state:st, target:`${prefix}${dist}`, distNum:dist, chamberType:ch, first:leg.f, last:leg.l, title:getStateLegTitle(key, dist, leg.l, leg.pos), phone:leg.p, pronunciation:'', level:`${st} ${ch === 'SS' ? 'State Senate' : 'State House'} D-${dist}`};
-                if (leg.pos) entry.flop = leg.pos;
-                addIfNew(entry);
-            });
+            legs.forEach(leg => { if (isVacant(leg)) vacantNote(`${st} ${dist}`); else addIfNew(legEntry(key, leg)); });
         }
     }
     // Pattern B: Bare alphanumeric district + name (e.g. "13A Demuth")
     for (let m of cleanText.matchAll(/\b(\d{1,3}[A-Za-z])\s+([A-Za-z][A-Za-z'-]+)/gi)) {
-        const dist = m[1].toUpperCase(), nameHint = m[2];
+        if (m[0].indexOf('\n') !== -1) continue;
+        const dist = normDist(m[1]), nameHint = m[2];
         for (let key in stateLeg) {
-            const [st, ch] = key.split('-');
-            const legs = stateLeg[key].filter(l => l.d.toUpperCase() === dist && (
+            const legs = stateLeg[key].filter(l => !isVacant(l) && l.d.toUpperCase() === dist && (
                 l.l.toLowerCase() === nameHint.toLowerCase() || l.f.toLowerCase() === nameHint.toLowerCase() ||
                 l.l.toLowerCase().startsWith(nameHint.toLowerCase()) || l.f.toLowerCase().startsWith(nameHint.toLowerCase())
             ));
-            if (legs.length) {
-                const prefix = ch === 'SS' ? 'SD' : 'HD';
-                legs.forEach(leg => {
-                    const entry = {state:st, target:`${prefix}${dist}`, distNum:dist, chamberType:ch, first:leg.f, last:leg.l, title:getStateLegTitle(key, dist, leg.l, leg.pos), phone:leg.p, pronunciation:'', level:`${st} ${ch === 'SS' ? 'State Senate' : 'State House'} D-${dist}`};
-                    if (leg.pos) entry.flop = leg.pos;
-                    addIfNew(entry);
-                });
+            legs.forEach(leg => addIfNew(legEntry(key, leg)));
+        }
+    }
+
+    // Does this piece of a line hold a district code that really names a seat? If it does, the code has already
+    // put the member on the list and the words next to it are not looked up again. (Any two letters and a number
+    // used to count, so "Sen. Collins up to 50 patches", "Rep. Ross 50 patches" and "LD 4 Gress" were skipped
+    // whole and the name was lost.)
+    function hasRealCode(s) {
+        if (s.indexOf(NAMED) !== -1) return true;
+        for (const re of [legCodeSpaced, legCodeJoined]) {
+            for (const m of s.matchAll(re)) {
+                const key = `${m[1].toUpperCase()}-${m[2].toUpperCase()}`;
+                if (stateLeg[key] && stateLeg[key].some(l => l.d.toUpperCase() === normDist(m[3]))) return true;
             }
         }
+        for (const m of s.matchAll(/\b(?:([A-Z]{2})\s+)?(HD|SD)[-\s]?(\d{1,3}[A-Za-z]?)\b/gi)) {
+            const st = m[1] && isCodeNotWord(m[1]) ? m[1].toUpperCase() : null, ch = m[2].toUpperCase() === 'HD' ? 'SH' : 'SS', d = normDist(m[3]);
+            for (const key in stateLeg) {
+                const [kst, kch] = key.split('-');
+                if (kch === ch && (!st || kst === st) && stateLeg[key].some(l => l.d.toUpperCase() === d)) return true;
+            }
+        }
+        for (const m of s.matchAll(houseCodeRe)) { const hit = houseCodeAt(m, s); if (hit && hit !== 'prose') return true; }
+        for (const m of s.matchAll(/\b([A-Z]{2})-AL\b/gi)) if (atLargeSeat(m[1].toUpperCase())) return true;
+        for (const m of s.matchAll(/\b([A-Z]{2})[-\s]?(\d{1,3}[A-Za-z])\b/gi)) {
+            const st = m[1].toUpperCase(), d = normDist(m[2]);
+            if (/^(SH|SS|HD|SD)$/.test(st)) continue;
+            if (['SH', 'SS'].some(ch => stateLeg[`${st}-${ch}`] && stateLeg[`${st}-${ch}`].some(l => l.d.toUpperCase() === d))) return true;
+        }
+        // "13A Demuth": a district with a letter and the member's name
+        for (const m of s.matchAll(/\b(\d{1,3}[A-Za-z])\s+([A-Za-z][A-Za-z'-]+)/gi)) {
+            const d = normDist(m[1]), nh = m[2].toLowerCase();
+            for (const key in stateLeg) if (stateLeg[key].some(l => !isVacant(l) && l.d.toUpperCase() === d && (l.l.toLowerCase().startsWith(nh) || l.f.toLowerCase().startsWith(nh)))) return true;
+        }
+        return false;
     }
 
     // 4. Context-aware name matching
     // Strategy: detect the "targets section" of the email and only do aggressive name matching there.
     // Outside the targets section, only match if there's a strong signal (title like "Sen." or state abbreviation + name).
-    const rawLines = text.split(/\n/).map(s => s.trim()).filter(Boolean);
+    const rawLines = nameText.split(/\n/).map(s => s.trim()).filter(Boolean);
 
     // The people writing the email are not targets. A greeting on line one ("John," / "Hi Riley,") and the name
     // under a closing ("Thanks," / "Best regards," / "Thank you!", or "Thanks, John" on one line) used to be looked up
@@ -2799,6 +3324,13 @@ function extractTargets(text) {
         const w = wordsOf(l.replace(/\([^)]*\)/g, ' ').replace(/[^A-Za-z\u00C0-\u024F\u1E00-\u1EFF.'\u2019\s-]/g, ' '));
         return w.length <= 6 && w.some(x => (w.length <= 3 || x[0] !== x[0].toLowerCase()) && isSurname(x));
     };
+    // A word that is a first name and next to never a last name in the data ("John": a couple of hundred
+    // legislators by first name, one state legislator by last name). A last name any member of Congress has
+    // ("Ryan", "James", "Scott") never counts: at the head of a list that is a target.
+    const mostlyFirstName = w => {
+        const f = findByFirstName(w, null).length, last = findByLastName(w, null, null);
+        return f > 0 && (last.length === 0 || (last.length === 1 && !last[0].level.startsWith('US') && f >= 20));
+    };
     const signerLines = new Set();
 
     // Greeting on line one. "Hi Riley," is a greeting unless the name is a Hawaii legislator's (then "Hi" may be the
@@ -2809,11 +3341,12 @@ function extractTargets(text) {
         const who = greeting[2];
         if (greeting[1]) {
             const names = who.split(/\s+(?:and|&)\s+/);
-            const mayBeHawaii = /^hi$/i.test(greeting[1]) && (greeting[1] === 'HI' || wordsOf(who).some(w => findByLastName(w, 'HI', null).length > 0));
+            // "HI Kim," is the state code and "hi kim," may be; "Hi Kim," is written as a greeting, whoever Kim is
+            const mayBeHawaii = greeting[1] === 'HI' || (greeting[1] === 'hi' && wordsOf(who).some(w => findByLastName(w, 'HI', null).length > 0));
             if (names.every(n => capNameRe.test(n)) && !titleWordRe.test(who) && !mayBeHawaii) signerLines.add(0);
         } else if (capNameRe.test(who) && !/\s/.test(who) && findByFirstName(who, null).length > 0) {
             const second = rawLines[1];
-            if (/^[A-Za-z\u00C0-\u024F\u1E00-\u1EFF]/.test(second) && second.split(/\s+/).length >= 3 && !couldBeTarget(second)) signerLines.add(0);
+            if (mostlyFirstName(who) || (/^[A-Za-z\u00C0-\u024F\u1E00-\u1EFF]/.test(second) && second.split(/\s+/).length >= 3 && !couldBeTarget(second))) signerLines.add(0);
         }
     }
 
@@ -2835,227 +3368,642 @@ function extractTargets(text) {
         if (!isNameOnly(cand) || isClearlyTarget(cand)) continue;
         // the same person's full name under the closing line's own name, or a name with no possible target after it
         const repeatsName = onLine !== null && sharesWord(onLine, cand);
-        if (repeatsName || !(after !== undefined && !sharesWord(cand, after) && couldBeTarget(after))) {
+        if (repeatsName || (!/\s/.test(cand.trim()) && mostlyFirstName(cand.trim())) || !(after !== undefined && !sharesWord(cand, after) && couldBeTarget(after))) {
             signerLines.add(next);
             if (after !== undefined && isNameOnly(after) && sharesWord(cand, after) && !isClearlyTarget(after)) signerLines.add(next + 1);
         }
     }
-    const lines = rawLines.filter((l, i) => !signerLines.has(i))
-        // Strip email header lines — these contain subject/metadata, not target names
-        .filter(l => !/^(from:|to:|cc:|bcc:|date:|subject:|sent:|reply-to:|---------- forwarded)/i.test(l));
+    // A marker that everything below is a forwarded or quoted email (its list is still a list)
+    const FWD = '\u0000forwarded';
+    // Each line keeps the number it has in the email, so a name can be matched with a district code on the same line
+    const rawLineNos = [];
+    nameText.split(/\n/).forEach((l, i) => { if (l.trim()) rawLineNos.push(i); });
+    const lines = [], lineNos = [];
+    rawLines.forEach((l, i) => {
+        if (signerLines.has(i)) return;
+        if (/^-{2,}\s*(forwarded|original)\s+message|^begin\s+forwarded\s+message|^on\s.+\swrote:$/i.test(l)) { lines.push(FWD); lineNos.push(rawLineNos[i]); return; }
+        // Strip email header lines: these contain subject/metadata, not target names
+        if (/^(from:|to:|cc:|bcc:|date:|subject:|sent:|reply-to:|---------- forwarded)/i.test(l)) return;
+        lines.push(l); lineNos.push(rawLineNos[i]);
+    });
 
     // Detect target section
     let inTargetSection = false;
-    let targetSectionLines = [];
-    let otherLines = [];
+    let targetSectionLines = [], targetSectionNos = [];
+    let otherLines = [], otherNos = [];
+    let afterSignoffLines = [], afterSignoffNos = [];
+    let pastClosing = false;               // a "Thanks!" has gone by: what follows is most likely the signature
+    const quietLines = new Set();          // lines read as usual but never reported as "no match"
+    const isSignoffLine = line => /^(regards|sincerely|cheers|warm\s+regards|kind\s+regards|talk\s+soon|all\s+the\s+best),?\s*$/i.test(line)
+        || (/^(best|thanks|thank\s+you),?\s*$/i.test(line) && line.length < 15);
     for (let i = 0; i < lines.length; i++) {
         const line = lines[i];
+        if (line === FWD) continue;
         if (/\btargets?\b.*:/i.test(line) || /\btargets?\s+(will|are|include|below)\b/i.test(line) || /\btargeting\b/i.test(line)) {
             inTargetSection = true;
-            // Also push the header itself as a target section line so state/chamber context is preserved
-            // e.g., "South Carolina State Senate targets:" contains state + chamber info
-            targetSectionLines.push(line);
-            const afterColon = line.replace(/^.*?:\s*/, '');
-            if (afterColon && afterColon !== line) targetSectionLines.push(afterColon);
+            pastClosing = false;
+            // The heading keeps its state and chamber ("South Carolina State Senate targets:") for the names under
+            // it; what follows the colon on the same line is the start of the list. Each is read once. (The whole
+            // line used to be read and then the part after the colon again, and the second pass added the next
+            // person with the same last name: "Senator Scott (SC)" also brought in a state legislator.)
+            const colon = line.indexOf(':');
+            if (colon !== -1 && line.substring(colon + 1).trim()) {
+                targetSectionLines.push(line.substring(0, colon + 1)); targetSectionNos.push(lineNos[i]);
+                targetSectionLines.push(line.substring(colon + 1).trim()); targetSectionNos.push(lineNos[i]);
+            } else {
+                targetSectionLines.push(line); targetSectionNos.push(lineNos[i]);
+            }
             continue;
         }
         if (inTargetSection) {
-            // End target section at sign-off lines — but only if the line is SHORT and standalone
-            // (not "Best practices" or "John Best" — those are content, not sign-offs)
-            const isSignoff = /^(regards|sincerely|cheers|warm\s+regards|kind\s+regards|talk\s+soon|all\s+the\s+best),?\s*$/i.test(line)
-                || (/^(best|thanks|thank\s+you),?\s*$/i.test(line) && line.length < 15);
-            if (isSignoff || /^(here'?s?\b|please\b|let\s+me|attached|fyi|note:|cc:|bcc:|from:|subject:)/i.test(line) || line.length < 2) {
+            // End target section at sign-off lines, but only if the line is SHORT and standalone
+            // (not "Best practices" or "John Best": those are content, not sign-offs)
+            if (isSignoffLine(line) || /^(here'?s?\b|please\b|let\s+me|attached|fyi|note:|cc:|bcc:|from:|subject:)/i.test(line) || line.length < 2) {
                 inTargetSection = false;
-                if (line.length >= 2) otherLines.push(line);
+                if (line.length >= 2) { otherLines.push(line); otherNos.push(lineNos[i]); }
                 continue;
             }
-            targetSectionLines.push(line);
+            if (isClosing(line) || closingWithNameRe.test(line)) pastClosing = true;
+            if (pastClosing) quietLines.add(targetSectionLines.length);
+            targetSectionLines.push(line); targetSectionNos.push(lineNos[i]);
         } else {
-            otherLines.push(line);
+            otherLines.push(line); otherNos.push(lineNos[i]);
         }
     }
     // If no target section detected, treat whole email as potential targets (backward compatible)
-    if (targetSectionLines.length === 0) { 
-        // But strip email signature lines (sign-off + name/title after it)
+    const hasTargetSection = targetSectionLines.length > 0;
+    if (!hasTargetSection) {
+        // Below a sign-off comes the signature: name, job title, organisation, phone. Those lines are not read as a
+        // list. A line there still counts when it plainly names a target (see the loop at the end of this
+        // function), and a forwarded email below the signature is read as usual.
         let hitSignoff = false;
-        const filtered = [];
-        for (const line of lines) {
-            if (hitSignoff) continue; // everything after sign-off is signature
+        const filtered = [], filteredNos = [];
+        lines.forEach((line, i) => {
+            if (line === FWD) { hitSignoff = false; return; }
+            if (hitSignoff) { afterSignoffLines.push(line); afterSignoffNos.push(lineNos[i]); return; }
             // Sign-off must be a short standalone line (not "John Best" or "Best practices")
-            const isSignoffLine = /^(regards|sincerely|cheers|warm\s+regards|kind\s+regards|talk\s+soon|all\s+the\s+best),?\s*$/i.test(line)
-                || (/^(best|thanks|thank\s+you),?\s*$/i.test(line) && line.length < 15);
-            if (isSignoffLine) {
-                hitSignoff = true;
-                continue;
-            }
-            filtered.push(line);
-        }
-        targetSectionLines = filtered;
-        otherLines = []; 
+            if (isSignoffLine(line)) { hitSignoff = true; return; }
+            filtered.push(line); filteredNos.push(lineNos[i]);
+        });
+        targetSectionLines = filtered; targetSectionNos = filteredNos;
+        otherLines = []; otherNos = [];
     }
 
-    // Detect global state hint from full text (e.g. "Arizona Democratic Legislators")
-    const stateNames = {'alabama':'AL','alaska':'AK','arizona':'AZ','arkansas':'AR','california':'CA','colorado':'CO','connecticut':'CT','delaware':'DE','florida':'FL','georgia':'GA','hawaii':'HI','idaho':'ID','illinois':'IL','indiana':'IN','iowa':'IA','kansas':'KS','kentucky':'KY','louisiana':'LA','maine':'ME','maryland':'MD','massachusetts':'MA','michigan':'MI','minnesota':'MN','mississippi':'MS','missouri':'MO','montana':'MT','nebraska':'NE','nevada':'NV','new hampshire':'NH','new jersey':'NJ','new mexico':'NM','new york':'NY','north carolina':'NC','north dakota':'ND','ohio':'OH','oklahoma':'OK','oregon':'OR','pennsylvania':'PA','rhode island':'RI','south carolina':'SC','south dakota':'SD','tennessee':'TN','texas':'TX','utah':'UT','vermont':'VT','virginia':'VA','washington':'WA','west virginia':'WV','wisconsin':'WI','wyoming':'WY'};
-    let globalStateHint = null;
-    const textLower = text.toLowerCase();
-    for (const [name, abbr] of Object.entries(stateNames)) {
-        if (textLower.includes(name + ' ') || textLower.includes(name + '\n') || textLower.endsWith(name)) {
-            // Verify this state has legislators in our DB
-            if (stateLeg[abbr + '-SH'] || stateLeg[abbr + '-SS'] || senators[abbr]) {
-                globalStateHint = abbr;
-                break;
+    // ---- Lines into pieces
+    // A line is first cut into sentences (so "We start in 5 days. Schmidt (KS-02)" gives the name its own piece),
+    // then at commas and semicolons outside parentheses.
+    const noSplitAfter = /(?:^|[\s(])(?:sens?|reps?|dr|mr|mrs|ms|jr|sr|st|hon|gov|lt|col|gen|del|asm|cong|no|vs|etc|inc|co|corp|dept|approx|est|u\.s|d\.c|a\.m|p\.m|e\.g|i\.e|[A-Za-z])$/i;
+    function splitSentences(s) {
+        const parts = [];
+        let start = 0, depth = 0;
+        for (let i = 0; i < s.length; i++) {
+            const ch = s[i];
+            if (ch === '(') depth++;
+            else if (ch === ')') depth = Math.max(0, depth - 1);
+            else if (depth === 0 && (ch === '.' || ch === '!' || ch === '?')) {
+                const rest = s.substring(i + 1);
+                if (!/^["')\]]*\s+["'(]*[A-Z0-9\u00C0-\u00DE]/.test(rest)) continue;
+                if (ch === '.' && noSplitAfter.test(s.substring(Math.max(0, i - 8), i))) continue;
+                parts.push(s.substring(start, i + 1));
+                start = i + 1;
             }
         }
+        parts.push(s.substring(start));
+        return parts.map(p => p.trim()).filter(Boolean);
     }
-    // Also check for 2-letter abbreviation appearing prominently (e.g. "AZ Democratic")
-    if (!globalStateHint) {
-        const abbrevMatch = text.match(/\b([A-Z]{2})\s+(democratic|republican|gop|dem|rep|state|legislat)/i);
-        if (abbrevMatch && stateAbbrevs.has(abbrevMatch[1])) globalStateHint = abbrevMatch[1];
+    // Split on commas/semicolons, but not inside parentheses
+    function splitRespectParens(s, seps) {
+        const parts = []; let cur = ''; let depth = 0;
+        for (let i = 0; i < s.length; i++) {
+            const ch = s[i];
+            if (ch === '(') depth++;
+            else if (ch === ')') depth = Math.max(0, depth - 1);
+            else if (seps.includes(ch) && depth === 0) { parts.push(cur); cur = ''; continue; }
+            cur += ch;
+        }
+        if (cur) parts.push(cur);
+        return parts.map(p => p.trim()).filter(Boolean);
+    }
+    const oneCapWord = /^[A-Z\u00C0-\u00DE][A-Za-z\u00C0-\u024F\u1E00-\u1EFF'\u2019-]+$/;
+    const andTitleRe = /^(?:(?:U\.?S\.?|State)\s+)?(?:Sens?|Senators?|Reps?|Representatives?|Congress(?:wo)?m[ae]n|Congressmember|Speaker|Leader|Whip|Delegate|Assembly(?:wo)?man|Assemblymember|Chair(?:wo)?man)\b\.?\s+[A-Z\u00C0-\u00DE]/;
+    const looksLikeName = c => {
+        const w = c.replace(/\([^)]*\)/g, ' ').replace(/^(?:and|or|&)\s+/i, '').trim().split(/\s+/).filter(Boolean);
+        return w.length >= 1 && w.length <= 4 && /^[A-Z\u00C0-\u00DE]/.test(w[0]);
+    };
+    // One line -> pieces: [{text, listHead}]. listHead marks the first piece of a sentence whose other pieces look
+    // like names ("Please patch into Collins, Tillis and Murkowski": the list starts at the end of the first piece).
+    function piecesOf(line) {
+        const out = [];
+        splitSentences(line).forEach(sentence => {
+            let chunks = [];
+            splitRespectParens(sentence, ';').forEach(seg => {
+                const parts = splitRespectParens(seg, ',');
+                // "Collins, Susan": last name, first name. Joined when the second word is somebody's first name with
+                // that last name and is not a last name itself (so "Collins, King" stays two people).
+                if (parts.length === 2 && oneCapWord.test(parts[0])) {
+                    const second = parts[1].replace(/\([^)]*\)/g, ' ').replace(/[.\s]+$/, '').trim();
+                    if (oneCapWord.test(second) && names.last.has(stripA(parts[0])) && !names.last.has(stripA(second)) && findByLastName(parts[0], null, second).length > 0) {
+                        chunks.push(second + ' ' + parts[0] + ' ' + (parts[1].match(/\([^)]*\)/g) || []).join(' '));
+                        return;
+                    }
+                }
+                chunks = chunks.concat(parts);
+            });
+            // "Sen. Hawley (MO) and Rep. Kean (NJ)": two targets, each with its own state. Cut at "and" when the next
+            // word is a title or the words before end in a parenthesis.
+            const cut = [];
+            chunks.forEach(c => {
+                let from = 0;
+                for (const m of c.matchAll(/\s+(?:and|&)\s+/gi)) {
+                    const left = c.substring(from, m.index), right = c.substring(m.index + m[0].length);
+                    if (/\)\s*$/.test(left) || andTitleRe.test(right)) { cut.push(left); from = m.index + m[0].length; }
+                }
+                cut.push(c.substring(from));
+            });
+            chunks = cut.map(c => c.trim()).filter(Boolean);
+            chunks.forEach((c, i) => out.push({text: c, listHead: i === 0 && chunks.length > 1 && chunks.slice(1).some(looksLikeName)}));
+        });
+        return out;
     }
 
     const targetChunks = [];
     const targetChunkResetIndices = new Set(); // Indices where persistent hints should reset
-    targetSectionLines.forEach(line => {
-        // DON'T strip parenthetical metadata here — processChunk handles it and extracts state hints
+    targetSectionLines.forEach((line, lineIdx) => {
+        const quiet = quietLines.has(lineIdx);
+        // DON'T strip parenthetical metadata here: processChunk handles it and extracts state hints
         let cleanLine = line;
         // Strip numbered list prefixes: "1.", "2)", "12.", etc.
         cleanLine = cleanLine.replace(/^\s*\d+[\.\)]\s*/, '');
         // Strip bullet dashes/asterisks at start: "- ", "* ", "• "
-        cleanLine = cleanLine.replace(/^\s*[-*•]\s+/, '');
+        cleanLine = cleanLine.replace(/^\s*[-*\u2022]\s+/, '');
         // Detect context-breaking prefixes that reset state hints
         const alsoMatch = cleanLine.match(/^(also\s+add(\s+\w+)?|plus|and also|additionally|don'?t\s+forget|also\s+need(\s+\w+)?|also\s+include|add)\s*:\s*/i);
         if (alsoMatch) {
             cleanLine = cleanLine.substring(alsoMatch[0].length);
-            const idx = targetChunks.length;
-            cleanLine.split(/[,;]+/).map(s => s.trim()).filter(Boolean).forEach((c, ci) => {
-                targetChunkResetIndices.add(idx + ci);
+            piecesOf(cleanLine).forEach(c => {
+                targetChunkResetIndices.add(targetChunks.length);
+                c.quiet = quiet; c.lineNo = targetSectionNos[lineIdx];
                 targetChunks.push(c);
             });
             return;
         }
-        // Split on commas/semicolons, but not inside parentheses
-        function splitRespectParens(s) {
-            const parts = []; let cur = ''; let depth = 0;
-            for (let i = 0; i < s.length; i++) {
-                const ch = s[i];
-                if (ch === '(') depth++;
-                else if (ch === ')') depth = Math.max(0, depth - 1);
-                else if ((ch === ',' || ch === ';') && depth === 0) { parts.push(cur); cur = ''; continue; }
-                cur += ch;
-            }
-            if (cur) parts.push(cur);
-            return parts.map(p => p.trim()).filter(Boolean);
-        }
-        splitRespectParens(cleanLine).forEach(c => targetChunks.push(c));
+        piecesOf(cleanLine).forEach(c => { c.quiet = quiet; c.lineNo = targetSectionNos[lineIdx]; targetChunks.push(c); });
     });
 
     let persistentChamberHint = null; // Carries across chunks from section headers like "Representatives (26 total)"
+    let persistentChamberGeneric = null; // 'house' or 'senate' from a heading that names no state ("House targets:")
     let persistentStateHint = null; // Carries across chunks from state headers like "Indiana House:"
-    // If text contains multiple state names, disable globalStateHint (it would be ambiguous)
-    const fullStateNames = {'alabama':'AL','alaska':'AK','arizona':'AZ','arkansas':'AR','california':'CA','colorado':'CO','connecticut':'CT','delaware':'DE','florida':'FL','georgia':'GA','hawaii':'HI','idaho':'ID','illinois':'IL','indiana':'IN','iowa':'IA','kansas':'KS','kentucky':'KY','louisiana':'LA','maine':'ME','maryland':'MD','massachusetts':'MA','michigan':'MI','minnesota':'MN','mississippi':'MS','missouri':'MO','montana':'MT','nebraska':'NE','nevada':'NV','new hampshire':'NH','new jersey':'NJ','new mexico':'NM','new york':'NY','north carolina':'NC','north dakota':'ND','south carolina':'SC','south dakota':'SD','ohio':'OH','oklahoma':'OK','oregon':'OR','pennsylvania':'PA','rhode island':'RI','tennessee':'TN','texas':'TX','utah':'UT','vermont':'VT','virginia':'VA','west virginia':'WV','washington':'WA','wisconsin':'WI','wyoming':'WY'};
-    // Sort by key length descending so "west virginia" matches before "virginia", etc.
-    const fullStateEntries = Object.entries(fullStateNames).sort((a, b) => b[0].length - a[0].length);
-    const statesFoundInText = new Set();
-    for (const [name, abbr] of fullStateEntries) {
-        if (new RegExp('\\b' + name + '\\b', 'i').test(text)) statesFoundInText.add(abbr);
-    }
-    // Also check for 2-letter abbreviations followed by chamber words
-    for (const m of text.matchAll(/\b([A-Z]{2})\s+(house|senate|rep|sen|legislat|democrat|republican)/gi)) {
-        if (stateAbbrevs.has(m[1])) statesFoundInText.add(m[1]);
-    }
-    if (statesFoundInText.size > 1) globalStateHint = null; // Ambiguous — don't use global hint
+    let persistentFromHeading = false; // true when that state came from a heading, not from the target before
+    let persistentWeak = false; // true when it came with one target's district code or parentheses ("TX-09 Green", "Collins (ME)")
+    let persistentLevel = null; // ...and whether that target was a member of Congress ('fed') or a state legislator ('state')
+    let persistentNamed = false; // the piece that gave the state named a target too ("CA Padilla", not "CA:")
+    let persistentLine = -1;    // ...and the line it was on
 
-    function processChunk(chunk, aggressive) {
+    const skipWords = new Set(['targets','target','patches','patch','per','office','day','days','the','and','for','with','from','our','that','this','will','are','have','has','not','but','all','can','would','about','also','senator','sen','rep','representative','state','house','senate','member','district','call','calling','congressman','congresswoman','congressmember','congressional','delegate','assembly','assemblyman','assemblywoman','assemblymember','legislator','leg','federal','chamber','upper','lower','general','us','plan','launch','launching','monday','tuesday','wednesday','thursday','friday','saturday','sunday','week','weeks','hopefully','hope','once','here','there','get','got','need','know','going','want','review','reviewed','support','draft','drafting','script','bill','letter','testimony','editorial','branded','collection','documents','related','assistance','started','anything','else','morning','afternoon','evening','back','quickly','much','very','just','really','great','good','your','they','them','their','been','being','were','could','should','more','some','other','than','legal','end','may','new','way','work','working','making','make','total','generated','april','january','february','march','june','july','august','september','october','november','december','democratic','democrat','republican','legislators','representatives','senators','name','arizona','california','colorado','connecticut','florida','illinois','indiana','iowa','kansas','kentucky','louisiana','maine','maryland','massachusetts','michigan','minnesota','mississippi','missouri','nebraska','jersey','mexico','york','carolina','dakota','ohio','oklahoma','oregon','pennsylvania','island','tennessee','texas','utah','vermont','wisconsin','wyoming','north','south','west','county','speaker','majority','minority','whip','leader','president','tem','tempore','pres','maj','min','ldr','asst','assistant','deputy','pro','floor']);
+    // Titles in front of a name. Each one starts a new name ("Sen. Collins and Sen. Tillis", "Reps. Sykes and Ryan").
+    const titleWords = new Set(['sen','sens','senator','senators','rep','reps','representative','representatives','congressman','congresswoman','congressmember','congressmen','congresswomen','delegate','delegates','assemblyman','assemblywoman','assemblymember','speaker','leader','whip','president','pres','chair','chairman','chairwoman','mr','mrs','ms','dr']);
+    const titleWordsWithDot = new Set(['del','cong','hon','asm','gov']);   // only with a full stop: "Del.", "Cong."
+    const joinWords = new Set(['and','plus']);
+    const nameSuffixes = new Set(['jr','sr','ii','iii','iv']);
+    const nicknameKeys = new Set(Object.keys(nicknames).map(k => k.toLowerCase()));
+    // Small words inside a last name: "de la Cruz", "van Hollen"
+    const nameParticles = new Set(['de','la','del','della','van','von','der','den','di','da','le','du','dos','das','los','las','el']);
+    // Words that often follow a name in a list and say nothing about it being a sentence ("Collins too", "King next week")
+    const remarkWords = new Set(['too','also','please','first','again','only','maybe','later','next','this','if','as','for','now','today','tomorrow','both','instead','though','yes','no','tbd','pending','hold','well','possible']);
+    const articleWords = new Set(['the','a','an','our','your','their','his','her','its','this','that','these','those','my']);
+    const afterCallName = new Set(['to','on','at','by','from','with','into','before','after','until','when','once','starting','beginning']);
+    const titleStartRe = /\b(?:(?:U\.?S\.?|State)\s+)?(?:Sens?|Senators?|Reps?|Representatives?|Congress(?:wo)?m[ae]n|Congressmember|Speaker|(?:Majority|Minority)\s+(?:Leader|Whip)|Leader|Whip|Delegate|Assembly(?:wo)?man|Assemblymember|Chair(?:wo)?man)\b\.?\s+(?=[A-Za-z\u00C0-\u024F\u1E00-\u1EFF])/i;
+    // "Please call Capito this week", "We need calls into Rose": the names come after these words
+    const callWordRe = /\b(?:calls?|calling|patch(?:es|ing)?|targets?|targeting|add(?:ing)?|includ(?:e|es|ing)|contact(?:ing)?|reach(?:ing)?)\b(?:\s+(?:into|to|in|for|out\s+to))?\s+/gi;
+    const headingWordRe = /\b(house|senate|reps?|sens?|representatives?|senators?|legislat\w*|caucus|delegation|targets?|democrats?|republicans?|members?|congress)\b/i;
+    // A heading of a list ("House:", "Senate targets:", "Our targets are below:", "House Republicans:") is made of
+    // these words only (plus a state). "Senate vote: Thursday" is a sentence, not a heading.
+    const headingVocab = new Set(['us','u.s','state','house','senate','targets','target','members','member','reps','rep','sens','sen','representatives','senators','republicans','republican','democrats','democratic','democrat','gop','dems','dem','the','our','for','list','of','delegation','caucus','leadership','priority','key','top','tier','round','new','additional','more','other','federal','congressional','congress','legislators','legislature','legislative','and','in','are','below','these','this','week','next','first','second','wave','phase','group','one','two','three','here','follows','as','is','to','call','calls','patch','patches','add','also','plus','both','chambers','chamber','upper','lower','assembly','general','push']);
+    function isListHeading(s) {
+        let t = s.replace(/\([^)]*\)/g, ' ');
+        for (const [name] of fullStateEntries) t = t.replace(new RegExp('\\b' + name + '\\b', 'gi'), ' ');
+        return (t.match(/[A-Za-z][A-Za-z.]*/g) || []).every(w => headingVocab.has(w.toLowerCase().replace(/\.+$/, '')) || w.length === 1 || (/^[A-Z]{2}$/.test(w) && stateAbbrevs.has(w)));
+    }
+    const isFed = r => r.level.startsWith('US');
+    const isUSHouse = r => r.level.startsWith('US House'), isUSSenate = r => r.level === 'US Senate';
+    const isStateHouse = r => r.level.includes('State House'), isStateSenate = r => r.level.includes('State Senate');
+    const bareLast = l => stripA(l).replace(/[,\s]+(jr\.?|sr\.?|ii|iii|iv|v|vi|vii|viii)$/, '').trim();
+    // Everyone with this last name (in one state or everywhere). A first name that matches exactly goes before one
+    // that only starts the same way ("Mary Miller" is not Mariannette Miller-Meeks).
+    function byLast(last, st, first) {
+        // a quick no: every word of a last name has to be a word of some last name in the data
+        const q = stripA(last);
+        if (q.split(/[\s-]+/).some(p => p && !names.last.has(p))) return [];
+        let res = findByLastName(last, st, first);
+        if (res.length > 1 && first) {
+            const f = stripA(first);
+            const exactFirst = res.filter(r => { const rf = stripA(r.first); return rf === f || rf.split(/[\s.]+/)[0] === f; });
+            if (exactFirst.length) res = exactFirst;
+        }
+        return res;
+    }
+    // A whole last name goes before a part of a longer one: "Cruz" is Ted Cruz, not Monica De La Cruz or a state
+    // senator called Cruz-Crawford. A member of Congress with exactly that name settles it; otherwise state
+    // legislators with exactly that name go before state legislators with a longer one.
+    function preferExactLast(list, last) {
+        if (list.length < 2) return list;
+        const q = stripA(last), exact = r => bareLast(r.last) === q;
+        const fed = list.filter(isFed), stt = list.filter(r => !isFed(r));
+        if (fed.some(exact)) return [...fed.filter(exact), ...stt.filter(exact)];
+        return [...fed, ...(stt.some(exact) ? stt.filter(exact) : stt)];
+    }
+
+    function processChunk(chunk, aggressive, info) {
+        info = info || {};
+        chunk = chunk.replace(/\u2019/g, "'").trim();
+        if (!chunk) return;
         if (/^\d+\s*(patches?|days?|per)/i.test(chunk)) return;
-        if (/^(good\s+morning|good\s+afternoon|hello\b|hey\b|dear\b|thanks|thank\s+you|please|let\s+me|we'?re?\b|here'?s?|attached|fyi)/i.test(chunk)) return;
-        // Skip "hi" greeting but not "HI" state abbreviation (Hawaii)
-        if (/^hi\b/i.test(chunk) && !/^HI\s*[:\-]?\s*[A-Z]/i.test(chunk) && !/^HI\s+(HD|SD|house|senate|state|rep|sen|democrat|republican|legislat)/i.test(chunk)) return;
+        // Sentences that open with a greeting or a request are not names themselves...
+        const lead = info.noLead ? null : chunk.match(/^(good\s+morning|good\s+afternoon|hello\b|hey\b|dear\b|thanks|thank\s+you|please|let\s+me|we'?re?\b|here'?s?\b|attached|fyi)/i);
+        const hiGreeting = !info.noLead && /^hi\b/i.test(chunk) && !/^HI\b/.test(chunk) && (() => {
+            // "Hi Riley" is a greeting; "hi: schatz", "HI Schatz" and "hi case" (a Hawaii legislator) are the state
+            const rest = chunk.replace(/^hi\b[\s,:!\u2013\u2014-]*/i, '');
+            if (!rest) return true;
+            if (/^hi\s*:/i.test(chunk)) return false;
+            if (/^(HD|SD|house|senate|state|rep|sen|democrat|republican|legislat)/i.test(rest)) return false;
+            // "Hi Kim" outside a list of targets is written as a greeting, whoever Kim is ("HI Kim" and "hi kim" are Hawaii)
+            if (/^Hi\s+[A-Z]/.test(chunk) && !info.inTargets) return true;
+            return !(rest.match(/[A-Za-z\u00C0-\u024F\u1E00-\u1EFF'-]{2,}/g) || []).slice(0, 2).some(w => names.last.has(stripA(w)) && findByLastName(w, 'HI', null).length > 0);
+        })();
+        if (lead || hiGreeting) {
+            // ...but a list can follow on the same line: "Please call these members of Congress: Luttrell (TX-08)",
+            // "Hi JJ - can you add Sen. Collins?"
+            const colon = chunk.indexOf(':');
+            if (colon !== -1 && chunk.substring(colon + 1).trim()) { processChunk(chunk.substring(colon + 1), aggressive, info); return; }
+            const greeting = hiGreeting || /^(good|hello|hey|dear)/i.test(lead[1]);
+            if (greeting) {
+                const dash = chunk.search(/\s[-\u2013\u2014]+\s/);
+                if (dash !== -1) processChunk(chunk.substring(dash).replace(/^\s*[-\u2013\u2014]+\s*/, ''), aggressive, info);
+                return;
+            }
+            if (/^(thanks|thank|attached|fyi)/i.test(lead[1])) return;
+            // A request. "Please call Sen. Collins and Sen. Tillis this week" is read from the first title on;
+            const t = chunk.search(titleStartRe);
+            if (t > 0) { processChunk(chunk.substring(t), aggressive, Object.assign({}, info, {noLead: true})); return; }
+            // "Please call Capito this week" / "We need calls into Rose, Burchett and Green" from the word after
+            // "call" or "add", counting only capitalised names;
+            // ("Please call Rose on Monday and add Hill to the list": each of them)
+            const cws = [...chunk.matchAll(callWordRe)];
+            if (cws.length && chunk.substring(cws[cws.length - 1].index + cws[cws.length - 1][0].length).trim()) {
+                cws.forEach((cw, i) => {
+                    const seg = chunk.substring(cw.index + cw[0].length, i + 1 < cws.length ? cws[i + 1].index : chunk.length);
+                    if (seg.trim()) processChunk(seg, aggressive, {noLead: true, capsOnly: true, lineNo: info.lineNo});
+                });
+                return;
+            }
+            // and "We'd like to go with Collins, Tillis and Murkowski" gives the name the sentence ends with.
+            if (info.listHead) {
+                const tail = chunk.match(/\s((?:[A-Z\u00C0-\u00DE][A-Za-z\u00C0-\u024F\u1E00-\u1EFF'-]+\s+){0,2}[A-Z\u00C0-\u00DE][A-Za-z\u00C0-\u024F\u1E00-\u1EFF'-]+(?:\s*\([^)]*\))?)[\s.!?]*$/);
+                if (tail) processChunk(tail[1], aggressive, {noLead: true, capsOnly: true, lineNo: info.lineNo});
+            }
+            return;
+        }
+        // "House: Ross, Smith" / "Alabama Senate: Smitherman": a heading and the start of its list on one line
+        const colonAt = chunk.indexOf(':');
+        if (colonAt > 0 && !info.afterLabel && chunk.substring(colonAt + 1).trim()) {
+            const left = chunk.substring(0, colonAt);
+            if (headingWordRe.test(left) && isListHeading(left)) {
+                processChunk(left + ':', aggressive, info);
+                processChunk(chunk.substring(colonAt + 1), aggressive, Object.assign({}, info, {afterLabel: true}));
+                return;
+            }
+        }
 
         // Strip parenthetical metadata early so it doesn't pollute state/chamber detection
-        const chunkNoParens = chunk.replace(/\([^)]*\)/g, ' ');
-        // But first extract state hint from parenthetical content like "(CT-1)", "(RI-49)", "(MA)", "(ND, D)"
-        const parenStateMatch = chunk.match(/\(([A-Z]{2})[-,\s)]/);
+        const chunkNoParens = chunk.replace(/\([^)]*\)/g, m => ' '.repeat(m.length));
+        const parenText = (chunk.match(/\([^)]*\)/g) || []).join(' ');
         // Also strip trailing em-dash context like "— D", "— R", "— I"
-        const chunkTrimmed = chunk.replace(/\s*[—–-]+\s*[A-Z]{1,3}\s*$/, '');
-        const stateMatch = chunkNoParens.match(/\b([A-Z]{2})\b/) || chunkNoParens.match(/^([a-z]{2})\s*:/) || chunkNoParens.match(/^([a-z]{2})\s+(?=[A-Za-z])/) || chunkNoParens.match(/\s([a-z]{2})\s*$/);
-        let stateHint = null;
-        if (stateMatch && stateAbbrevs.has(stateMatch[1].toUpperCase())) stateHint = stateMatch[1].toUpperCase();
-        if (!stateHint && parenStateMatch && stateAbbrevs.has(parenStateMatch[1])) stateHint = parenStateMatch[1];
-        // Check for full state name in this chunk (e.g., "Indiana House:")
+        const chunkTrimmed = chunkNoParens.replace(/\s*[\u2014\u2013-]+\s*[A-Z]{1,3}\s*$/, m => ' '.repeat(m.length));
+
+        // ---- Which state?  hintFrom: 'chunk' (written here), 'word' (a lower-case everyday word that may be a
+        // state code: "or", "me"), 'heading', 'carried' (from the target before), 'global' (the email names one state)
+        let stateHint = null, hintFrom = null, fedStyle = false, stateFromDetail = false;
+        const codeAsFirstName = new Set();   // "MD Rahman", "AL GREEN": a state code that is this person's first name
+        // a two-letter state code in capitals ("SD-5" and "HD 27" are districts, not South Dakota)
+        for (const mm of chunkNoParens.matchAll(/\b([A-Z]{2})\b/g)) {
+            if (!stateAbbrevs.has(mm[1])) continue;
+            if (mm[1] === 'SD' && /^[-\s]?\d/.test(chunkNoParens.substring(mm.index + 2, mm.index + 4))) continue;
+            if (names.first.has(mm[1].toLowerCase())) {
+                const nx = chunkNoParens.substring(mm.index + 2).match(/^\s+([A-Za-z\u00C0-\u024F\u1E00-\u1EFF'-]{2,})/);
+                if (nx && names.last.has(stripA(nx[1])) && findByLastName(nx[1], null, null).some(r => stripA(r.first) === mm[1].toLowerCase())) { codeAsFirstName.add(mm.index); continue; }
+            }
+            stateHint = mm[1]; hintFrom = 'chunk';
+            // a state that is part of a district code belongs to that one target
+            const afterCode = chunkNoParens.substring(mm.index + 2, mm.index + 7);
+            stateFromDetail = /^[-\s]?(?:\d|\uE000|SH\b|SS\b|HD\b|SD\b|CD\b)/i.test(afterCode) || /^-AL\b/i.test(afterCode);
+            break;
+        }
+        // in parentheses: "(ME)", "(CT-1)", "(ND, D)", "(D-CA)", "(R-TX-22)", "(North Carolina)", "(R-Maine)".
+        // "(SD-31)" is Senate District 31.
+        if (!stateHint && parenText) {
+            const party = '(?:(?:D|R|I|DFL|Dem|Rep|GOP|Ind)\\.?\\s*[-\u2013,\\/]\\s*)?';
+            for (const pm of parenText.matchAll(new RegExp('\\(\\s*(' + party + ')([A-Z]{2})(?=[-,\\s)])', 'g'))) {
+                if (!stateAbbrevs.has(pm[2])) continue;
+                // "(SD)", "(SD, R)" and "(SD-AL)" are South Dakota; "(SD-31)" and "(SD 5)" are Senate districts
+                // ("(SD SD-10)" and "(SD HD-14)" are South Dakota with a district)
+                if (pm[2] === 'SD' && !pm[1] && !/^(?:\s*\)|\s*,|-AL\b|\s+(?:HD|SD|SH|SS|CD|LD|dist|house|senate|state)\b)/i.test(parenText.substring(pm.index + pm[0].length, pm.index + pm[0].length + 12))) continue;
+                stateHint = pm[2]; hintFrom = 'chunk'; fedStyle = !!pm[1]; stateFromDetail = true;
+                break;
+            }
+            if (!stateHint) {
+                for (const [name, abbr] of fullStateEntries) {
+                    // the state on its own, with a party, or with chamber words: "(North Carolina)", "(R-Maine)", "(Wisconsin Senate)"
+                    const pm = parenText.match(new RegExp('\\(\\s*(' + party + ')' + name.replace(/ /g, '\\s+') + '(?:\\s+(?:state|house|senate|assembly|legislat\\w*|delegation|caucus|democrats?|republicans?|dems?|gop|reps?|sens?|representatives?|senators?|targets?))*\\s*\\)', 'i'));
+                    if (pm) { stateHint = abbr; hintFrom = 'chunk'; fedStyle = !!pm[1]; stateFromDetail = true; break; }
+                }
+            }
+        }
+        // in lower case: "az: gallego", "tx cruz", "collins me"
+        let lowerWord = null;
         if (!stateHint) {
-            for (const [name, abbr] of fullStateEntries) {
-                if (new RegExp('\\b' + name + '\\b', 'i').test(chunkNoParens)) {
-                    stateHint = abbr;
-                    persistentStateHint = abbr; // Set persistent for subsequent chunks
+            const forms = [chunkNoParens.match(/^\s*([a-z]{2})\s*:/), chunkNoParens.match(/^\s*([a-z]{2})\s+(?=[A-Za-z])/), chunkNoParens.match(/\s([a-z]{2})\s*$/)];
+            for (let i = 0; i < forms.length; i++) {
+                if (forms[i] && stateAbbrevs.has(forms[i][1].toUpperCase())) {
+                    stateHint = forms[i][1].toUpperCase();
+                    lowerWord = forms[i][1];
+                    hintFrom = (i > 0 && proseStateWord.test(forms[i][1])) ? 'word' : 'chunk';
                     break;
                 }
             }
         }
-        if (!stateHint && persistentStateHint) stateHint = persistentStateHint;
-        if (!stateHint && globalStateHint) stateHint = globalStateHint;
+        // Check for full state name in this chunk (e.g., "Indiana House:")
+        let stateNameAt = null;
+        if (!stateHint) {
+            for (const [name, abbr] of fullStateEntries) {
+                const mm = chunkNoParens.match(new RegExp('\\b' + name + '\\b', 'i'));
+                if (!mm) continue;
+                if (name === 'washington' && !washingtonIsState(chunkNoParens, mm.index)) continue;
+                // "Virginia Foxx": a state name that is this person's first name
+                if (stateNameIsFirstName(chunkNoParens, mm.index, name)) continue;
+                // "Washington" under a Maryland heading is Sen. Washington, not the state
+                if (names.last.has(name)) {
+                    const ctx = persistentStateHint || globalStateHint;
+                    if (ctx && ctx !== abbr && findByLastName(name, ctx, null).length) continue;
+                }
+                stateHint = abbr; hintFrom = 'chunk'; stateNameAt = {at: mm.index, len: mm[0].length};
+                break;
+            }
+        }
+        const stateInChunk = stateHint;      // what this piece itself says (null if nothing)
+        let weakCarry = false;               // the state came with another target's code or parentheses
+        const lineHere = info.lineNo === undefined ? -1 : info.lineNo;
+        if (!stateHint && persistentStateHint) {
+            stateHint = persistentStateHint; hintFrom = persistentFromHeading ? 'heading' : 'carried';
+            // A state written with one target's code or in its parentheses is a weak hint for the next target. So
+            // is "CA Padilla" once the line has changed: "CA Padilla, Schiff" is one list, the next line may not be.
+            weakCarry = !persistentFromHeading && (persistentWeak || (persistentNamed && persistentLine !== lineHere));
+        }
+        if (!stateHint && globalStateHint) { stateHint = globalStateHint; hintFrom = 'global'; }
+        if (hintFrom === 'word') weakCarry = true;
+
+        // ---- Words. Names are read from the part before any "|" table cell; the state name found above, district
+        // words and anything in parentheses are left out.
+        let nameSrc = chunkTrimmed;
+        if (stateNameAt) nameSrc = nameSrc.substring(0, stateNameAt.at) + ' '.repeat(stateNameAt.len) + nameSrc.substring(stateNameAt.at + stateNameAt.len);
+        const firstCell = nameSrc.replace(/^[\s|]+/, m => ' '.repeat(m.length));
+        const pipeAt = firstCell.indexOf('|');
+        if (pipeAt !== -1 && /[A-Za-z]{2}/.test(firstCell.substring(0, pipeAt))) nameSrc = firstCell.substring(0, pipeAt);
+        // What ends a name: , ; : | / & + a long dash, a hyphen with spaces around it, or a number
+        const sepRe = /[,;:|\/&+\u2013\u2014]|\s-+\s|\d/;
+        const toks = [];
+        for (const m of nameSrc.matchAll(/[A-Za-z\u00C0-\u024F\u1E00-\u1EFF](?:[A-Za-z\u00C0-\u024F\u1E00-\u1EFF'-]*[A-Za-z\u00C0-\u024F\u1E00-\u1EFF])?\.?|&|\+|\//g)) {
+            const raw = m[0], dot = raw.endsWith('.'), w = dot ? raw.slice(0, -1) : raw, lw = stripA(w);
+            const gap = nameSrc.substring(toks.length ? toks[toks.length - 1].end : 0, m.index);
+            const t = {w, lw, at: m.index, end: m.index + raw.length, gap, cap: /^[A-Z\u00C0-\u00DE]/.test(w), kind: 'name'};
+            if (raw === '&' || raw === '+' || raw === '/' || joinWords.has(lw) || w === 'or') t.kind = 'join';
+            else if (m.index > 0 && /\d/.test(nameSrc[m.index - 1])) t.kind = 'drop';   // the "th" of "30th", the "A" of "13A"
+            else if (w.length === 1) t.kind = (dot && t.cap) ? 'initial' : 'drop';
+            else if (nameSuffixes.has(lw)) t.kind = 'suffix';
+            else if (nicknameKeys.has(lw)) t.kind = 'drop';
+            else if (/^(SH|SS|HD|SD|CD)$/i.test(w)) t.kind = 'drop';
+            else if (/^[A-Z]{2}$/.test(w) && stateAbbrevs.has(w) && !codeAsFirstName.has(m.index)) t.kind = 'state';
+            else if (/^[a-z]{2}$/.test(w) && stateAbbrevs.has(w.toUpperCase()) && !nameParticles.has(lw)) t.kind = 'drop';   // "or", "in", "me" in a sentence
+            else if (titleWords.has(lw) || (dot && titleWordsWithDot.has(lw))) t.kind = 'title';
+            else if (skipWords.has(lw) || lw === 'ranking') t.kind = 'skip';
+            t.known = t.kind === 'name' && (names.last.has(lw) || names.first.has(lw));
+            toks.push(t);
+        }
+        // "de la Cruz", "van Hollen": a small lower-case word counts as part of the name only in front of a name
+        for (let i = toks.length - 1; i >= 0; i--) {
+            const t = toks[i], next = toks[i + 1];
+            if (t.kind === 'name' && !t.cap && nameParticles.has(t.lw) && !(next && next.kind === 'name' && (next.cap || next.particle) && !sepRe.test(next.gap))) t.kind = 'drop';
+            else if (t.kind === 'name' && !t.cap && nameParticles.has(t.lw)) t.particle = true;
+        }
+        // "Washington" that is not the state is nearly always the city. It is a name only where a name is expected.
+        toks.forEach((t, i) => {
+            if (t.kind !== 'name' || t.lw !== 'washington') return;
+            const prev = toks[i - 1];
+            const expected = (prev && !sepRe.test(t.gap) && (prev.kind === 'title' || prev.kind === 'initial' || (prev.kind === 'name' && prev.cap && names.first.has(prev.lw)))) || !!stateInChunk || toks.every(x => x === t || x.kind === 'drop' || x.kind === 'state' || x.kind === 'suffix') || (hintFrom === 'heading' && toks.filter(x => x.kind === 'name').length === 1);
+            if (!expected) t.kind = 'skip';
+        });
+        // A skip word that is also somebody's name counts as the name where a name is expected: "Dave Min",
+        // "Rep. West", "Bill Foster", "Hope" on a line of its own. ("the bill", "May 5" and "West coast" do not.)
+        const plainNames = toks.filter(t => t.kind === 'name').length;
+        const promotable = toks.filter(t => t.kind === 'skip' && t.cap && names.last.has(t.lw) && !/^\s*\d/.test(nameSrc.substring(t.end, t.end + 4)));
+        toks.forEach((t, i) => {
+            if (t.kind !== 'skip' || !t.cap || t.lw === 'washington') return;
+            if (/^\s*\d/.test(nameSrc.substring(t.end, t.end + 4))) return;
+            const prev = toks[i - 1], next = toks[i + 1];
+            const tight = x => x && !sepRe.test(x === next ? next.gap : t.gap);
+            const afterName = prev && tight(prev) && (prev.kind === 'title' || prev.kind === 'state' || prev.kind === 'initial' || ((prev.kind === 'name' || prev.promoted) && prev.cap));
+            const alone = plainNames === 0 && promotable.length === 1 && promotable[0] === t && !toks.some(x => x !== t && (x.kind === 'skip' || x.kind === 'join') && !x.cap);
+            if (names.last.has(t.lw) && (afterName || alone)) { t.kind = 'name'; t.promoted = true; t.known = true; }
+            else if (names.first.has(t.lw) && next && tight(next) && next.kind === 'name' && next.cap) { t.kind = 'name'; t.promoted = true; t.known = true; }
+        });
+        // Everyday words that are also names: in a sentence they are words.
+        //  - in lower case, when another word in the piece is plainly not a name ("strong support", "in that case")
+        //  - at the start, when the next word shows a sentence ("Fine with me", "Young voters", "King County", "Fox News")
+        //  - after "the", "our", "this"... ("on the Hill")
+        const isEveryday = t => t.kind === 'name' && !t.promoted && !t.particle && everydayNameWords.has(t.lw) && t.known;
+        const notAName = t => t.kind === 'skip' || (t.kind === 'name' && !t.known) || t.kind === 'prose';
+        const firstContent = toks.findIndex(t => t.kind !== 'drop' && t.kind !== 'join');
+        toks.forEach((t, i) => {
+            if (!isEveryday(t) || !t.cap) return;
+            const prev = toks[i - 1], next = toks[i + 1];
+            if (prev && !prev.cap && articleWords.has(prev.lw) && !/[^\s]/.test(t.gap)) { t.kind = 'prose'; return; }
+            if (i !== firstContent || !next || sepRe.test(next.gap)) return;
+            if (next.kind === 'join' || next.kind === 'state' || next.kind === 'title' || next.kind === 'initial' || next.kind === 'drop' || next.kind === 'suffix') return;
+            if (!next.cap && remarkWords.has(next.lw)) return;
+            // "Please add King to the program", "call Rose on Monday": after "call" or "add" the word is the name
+            if (info.capsOnly && !next.cap && afterCallName.has(next.lw)) return;
+            if (notAName(next) || (!next.cap && isEveryday(next))) t.kind = 'prose';
+        });
+        const evidence = toks.filter(t => (!t.cap && (notAName(t) || isEveryday(t)) && !remarkWords.has(t.lw)) || (t.cap && (t.kind === 'prose' || (t.kind === 'name' && !t.known && everydayNameWords.has(t.lw))))).length;
+        toks.forEach(t => { if (isEveryday(t) && !t.cap && evidence >= 2) t.kind = 'prose'; });
+        // Next to capitalised names, a lower-case word that is nobody's name is not part of one ("calls into Ed Case",
+        // "Michael Turner to the program"). In an all-lower-case list it may still be a first name the data spells differently.
+        if (toks.some(t => t.kind === 'name' && t.cap)) toks.forEach(t => { if (t.kind === 'name' && !t.cap && !t.known && !t.particle) t.kind = 'prose'; });
+        // After "Please call ..." only capitalised words are names
+        if (info.capsOnly) toks.forEach(t => { if (t.kind === 'name' && !t.cap && !t.particle) t.kind = 'prose'; });
+
+        // Names: runs of name words. A title, "and", a state code, a skipped word or a separator ends a run.
+        // Quotes do not: Earl "Buddy" Carter is one name.
+        const groups = [];
+        let cur = null, pendingTitle = null, pendingInitial = null;
+        toks.forEach(t => {
+            if (t.kind === 'name') {
+                if (cur && sepRe.test(t.gap)) cur = null;
+                if (!cur) { cur = {words: [], toks: [], titled: !!pendingTitle, initial: pendingInitial, suffix: null}; groups.push(cur); }
+                cur.words.push(t.w); cur.toks.push(t);
+                pendingTitle = null; pendingInitial = null;
+                return;
+            }
+            if (t.kind === 'initial') { if (!cur) pendingInitial = t.w; return; }
+            if (t.kind === 'suffix') { if (cur && !cur.suffix) cur.suffix = t.lw; return; }
+            if (t.kind === 'drop') return;
+            cur = null;
+            if (t.kind === 'title') pendingTitle = t.lw; else if (t.kind !== 'skip' && t.kind !== 'state') pendingTitle = null;
+        });
+        const hasNames = groups.length > 0;
 
         let chamberHint = null;
+        let chamberGeneric = false;   // "Rep." / "Sen." with a state: the member of Congress or a state legislator
+        let fedContext = fedStyle || !stateLevelEmail;
         // Check if this chunk is a section header that sets persistent state + chamber context
         // e.g., "Indiana House:", "Alabama Senate:", "New Mexico House targets:"
-        const isStateHeader = stateHint && /\b(house|senate|rep|sen|legislat|caucus|delegation|targets?)\b/i.test(chunk) && /:\s*$/.test(chunk.trim());
-        if (isStateHeader) {
-            persistentStateHint = stateHint;
-            if (/\b(house|rep)/i.test(chunk)) persistentChamberHint = stateLeg[`${stateHint}-SH`] ? 'SH' : 'US-HOUSE';
-            else if (/\b(senate|sen)/i.test(chunk)) persistentChamberHint = stateLeg[`${stateHint}-SS`] ? 'SS' : 'US-SEN';
-            return; // Header line, not a name
+        if (/\b(house|senate|reps?|sens?|representatives?|senators?|legislat\w*|caucus|delegation|targets?|democrats?|republicans?|members?|congress)\b/i.test(chunk) && /:\s*$/.test(chunk.trim()) && !groups.some(g => g.titled)) {
+            const houseWord = /\b(house|rep)/i.test(chunk), senateWord = /\b(senate|sen)/i.test(chunk);
+            if (stateHint && (stateInChunk || hintFrom === 'heading' || hintFrom === 'global')) {
+                persistentStateHint = stateHint;
+                persistentFromHeading = true;
+                persistentWeak = false;
+                persistentLevel = null;
+                persistentNamed = false;
+                persistentChamberGeneric = null;
+                if (houseWord) persistentChamberHint = stateLeg[`${stateHint}-SH`] ? 'SH' : 'US-HOUSE';
+                else if (senateWord) persistentChamberHint = stateLeg[`${stateHint}-SS`] ? 'SS' : 'US-SEN';
+                return; // Header line, not a name
+            }
+            // A heading with no state ("House targets:", "Targets:") starts a new section: the state of the last
+            // target above does not carry into it.
+            if (isListHeading(chunk)) {
+                persistentStateHint = null;
+                persistentFromHeading = false;
+                persistentWeak = false;
+                persistentLevel = null;
+                persistentChamberHint = null;
+                persistentChamberGeneric = houseWord ? 'house' : (senateWord ? 'senate' : null);
+                return;
+            }
         }
-        if (/\brepresentatives?\b.*\(\d+\s*total\)/i.test(chunk) || /\bstate\s+representatives?\b/i.test(chunk)) {
-            persistentChamberHint = (stateHint && stateLeg[`${stateHint}-SH`]) ? 'SH' : 'US-HOUSE';
-            return; // This is a header line, not a name
-        }
-        if (/\bsenators?\b.*\(\d+\s*total\)/i.test(chunk) || /\bstate\s+senators?\b/i.test(chunk)) {
-            persistentChamberHint = (stateHint && stateLeg[`${stateHint}-SS`]) ? 'SS' : 'US-SEN';
-            return; // This is a header line, not a name
+        // "Representatives (26 total)", "State Senators": a heading when no name comes with it
+        if (!hasNames || /\(\d+\s*total\)/i.test(chunk)) {
+            if (/\brepresentatives?\b.*\(\d+\s*total\)/i.test(chunk) || /\bstate\s+representatives?\b/i.test(chunk)) {
+                persistentChamberHint = (stateHint && stateLeg[`${stateHint}-SH`]) ? 'SH' : 'US-HOUSE';
+                persistentChamberGeneric = null;
+                return; // This is a header line, not a name
+            }
+            if (/\bsenators?\b.*\(\d+\s*total\)/i.test(chunk) || /\bstate\s+senators?\b/i.test(chunk)) {
+                persistentChamberHint = (stateHint && stateLeg[`${stateHint}-SS`]) ? 'SS' : 'US-SEN';
+                persistentChamberGeneric = null;
+                return; // This is a header line, not a name
+            }
         }
         if (/\btotal\s+(democratic|republican|dem|gop)\s+legislat/i.test(chunk)) return; // Footer line
 
-        if (/\b(state\s+house|state\s+rep\.?|state\s+representative|state\s+legislat|general\s+assembly\s+house|lower\s+chamber|HD[-\s]?\d)/i.test(chunk)) chamberHint = 'SH';
-        else if (/\b(state\s+senate|state\s+sen\.?|state\s+senator|general\s+assembly\s+senate|upper\s+chamber|SD[-\s]?\d)/i.test(chunk)) chamberHint = 'SS';
-        else if (/\b(congress(wo)?man|congress(wo)?member|US\s+house|US\s+rep\.?|US\s+representative|federal\s+house|congressional|CD[-\s]?\d)/i.test(chunk)) chamberHint = 'US-HOUSE';
-        else if (/\b(US\s+senate|US\s+sen\.?|US\s+senator|federal\s+senate)/i.test(chunk)) chamberHint = 'US-SEN';
-        // "Speaker" almost always refers to state House Speaker — bias toward SH chamber
+        if (/\b(state\s+house|state\s+reps?\.?|state\s+representatives?|state\s+legislat|general\s+assembly\s+house|lower\s+chamber|HD[-\s]?\d)/i.test(chunk)) chamberHint = 'SH';
+        else if (/\b(state\s+senate|state\s+sens?\.?|state\s+senators?|general\s+assembly\s+senate|upper\s+chamber|SD[-\s]?\d)/i.test(chunk)) chamberHint = 'SS';
+        else if (/\b(congress(wo)?m[ae]n|congress(wo)?member|US\s+house|U\.?S\.?\s+reps?\.?|US\s+representatives?|federal\s+house|congressional|cong\.|CD[-\s]?\d)/i.test(chunk)) chamberHint = 'US-HOUSE';
+        else if (/\b(US\s+senate|U\.?S\.?\s+sens?\.?|US\s+senators?|federal\s+senate)/i.test(chunk)) chamberHint = 'US-SEN';
+        // "Speaker" almost always refers to state House Speaker: bias toward SH chamber
         else if (/\bSpeaker\b/i.test(chunk) && stateHint && stateLeg[`${stateHint}-SH`]) chamberHint = 'SH';
         // Common state House leadership titles
         else if (/\b(House\s+Maj(ority)?|House\s+Min(ority)?|Maj(ority)?\s+Leader|Min(ority)?\s+Leader|Maj\s+Whip|Min\s+Whip|Speaker\s+Pro\s+Tem)\b/i.test(chunk) && stateHint && stateLeg[`${stateHint}-SH`]) chamberHint = 'SH';
-        else if (/\b(house|rep\.?\b|representative|delegate|assembl[yw])/i.test(chunk)) { chamberHint = (stateHint && stateLeg[`${stateHint}-SH`]) ? 'SH' : 'US-HOUSE'; }
-        else if (/\b(senate|sen\.?\b|senator)/i.test(chunk)) { chamberHint = (stateHint && stateLeg[`${stateHint}-SS`]) ? 'SS' : 'US-SEN'; }
+        else if (/\b(house|reps?\.?\b|representatives?|delegates?|assembl[yw])/i.test(chunk)) { chamberHint = (stateHint && stateLeg[`${stateHint}-SH`]) ? 'SH' : 'US-HOUSE'; chamberGeneric = !/\b(delegates?|assembl[yw])/i.test(chunk); }
+        else if (/\b(senate|sens?\.?\b|senators?)/i.test(chunk)) { chamberHint = (stateHint && stateLeg[`${stateHint}-SS`]) ? 'SS' : 'US-SEN'; chamberGeneric = true; }
         else if (/\b(legislator|leg\.?\b)/i.test(chunk) && stateHint) chamberHint = 'STATE-ANY';
+        const ownTitle = !!chamberHint;
 
         // Apply persistent chamber hint if no local one detected
-        if (!chamberHint && persistentChamberHint) chamberHint = persistentChamberHint;
+        let stateContext = false;
+        if (!chamberHint && persistentChamberHint) { chamberHint = persistentChamberHint; stateContext = chamberHint === 'SH' || chamberHint === 'SS'; fedContext = fedContext || !stateContext; }
+        else if (chamberHint && chamberGeneric && persistentChamberHint) { stateContext = persistentChamberHint === 'SH' || persistentChamberHint === 'SS'; fedContext = fedContext || !stateContext; }
+        if (!chamberHint && persistentChamberGeneric) {
+            // under "Senate targets:" with no state in the heading, the names are members of Congress
+            const sen = persistentChamberGeneric === 'senate';
+            chamberHint = (stateHint && stateLeg[`${stateHint}-${sen ? 'SS' : 'SH'}`]) ? (sen ? 'SS' : 'SH') : (sen ? 'US-SEN' : 'US-HOUSE');
+            chamberGeneric = true;
+            fedContext = true;
+        } else if (persistentChamberGeneric && chamberGeneric) fedContext = true;
 
-        // Set persistent state hint when a state code is explicitly in the chunk
-        if (stateHint && stateHint !== persistentStateHint) {
-            persistentStateHint = stateHint;
+        // Set persistent state hint when a state is written in the chunk itself
+        // (a state in parentheses or after one name does not replace the state of a heading above)
+        let leadingLabel = false;
+        if (stateInChunk && hintFrom === 'chunk') {
+            if (stateNameAt) leadingLabel = chunkNoParens.substring(0, stateNameAt.at).trim() === '';
+            else leadingLabel = !stateFromDetail && new RegExp('^\\s*' + stateInChunk + '\\b', 'i').test(chunkNoParens);
         }
+        let levelPending = false;   // this piece set the state for the lines after it; its level is known once its name is looked up
+        if (stateInChunk && hintFrom === 'chunk' && (!persistentFromHeading || leadingLabel)) {
+            if (stateInChunk !== persistentStateHint) persistentFromHeading = !!stateNameAt && !hasNames;
+            persistentStateHint = stateInChunk;
+            persistentLevel = null;
+            persistentNamed = hasNames; persistentLine = lineHere;
+            if (!persistentFromHeading) {
+                // ("WI Sen. Baldwin" names one person with her state; "WI Baldwin, Johnson" may be a list under WI)
+                persistentWeak = stateFromDetail || !leadingLabel || groups.some(g => g.titled);
+                // a state legislature code ("AZ HD-5", "(SD-31)", a named district) or a congressional one ("TX-09", "(D-TX)")
+                const both = chunkNoParens + ' ' + parenText;
+                if (/\b[A-Z]{2}[-\s]?S[HS][-\s]?\d|\b(?:HD|SD)[-\s]?\d|\uE000/i.test(both)) persistentLevel = 'state';
+                else if (fedStyle || /\b[A-Z]{2}-AL\b|\bCD[-\s]?\d/.test(both) || [...both.matchAll(/\b([A-Z]{2})[-\s]?(?:CD[-\s]?)?(\d{1,2})\b/g)].some(cm => stateAbbrevs.has(cm[1]) && !!houseSeat(cm[1], cm[2]))) persistentLevel = 'fed';
+                else levelPending = true;
+            }
+        }
+        resolvedNow = [];
 
         // Outside target section: require strong signal
         if (!aggressive && !stateHint && !chamberHint) return;
+        if (!hasNames) {
+            // "District 27" / "27th District" under a heading that gives the state and the chamber
+            const dm = chunkTrimmed.match(/^\s*(?:(?:district|dist\.?)\s*#?\s*(\d{1,3}[A-Za-z]?)|(\d{1,3})(?:st|nd|rd|th)\s+(?:district|dist\.?))[\s.]*$/i);
+            if (dm && aggressive) {
+                const d = normDist(dm[1] || dm[2]), key = `${stateHint}-${chamberHint}`;
+                const legs = (stateHint && (chamberHint === 'SH' || chamberHint === 'SS') && stateLeg[key]) ? stateLeg[key].filter(l => l.d.toUpperCase() === d) : [];
+                if (legs.length) legs.forEach(leg => { if (isVacant(leg)) vacantNote(`${stateHint} ${chamberHint === 'SH' ? 'HD' : 'SD'}-${d}`); else addIfNew(legEntry(key, leg)); });
+                else if (info.inTargets) addNote(`"${chunk.trim()}" needs its state and chamber: write it as, for example, "WA HD-27" or "WA SD-27".`);
+            }
+            return;
+        }
+        if (info.ownSignalOnly && !(stateInChunk || toks.some(t => t.kind === 'title') || info.clearTarget)) return;
 
-        const skipWords = new Set(['targets','target','patches','patch','per','office','day','days','the','and','for','with','from','our','that','this','will','are','have','has','not','but','all','can','would','about','also','senator','sen','rep','representative','state','house','senate','member','district','call','calling','congressman','congresswoman','congressmember','congressional','delegate','assembly','assemblyman','assemblywoman','assemblymember','legislator','leg','federal','chamber','upper','lower','general','us','plan','launch','launching','monday','tuesday','wednesday','thursday','friday','saturday','sunday','week','weeks','hopefully','hope','once','here','there','get','got','need','know','going','want','review','reviewed','support','draft','drafting','script','bill','letter','testimony','editorial','branded','collection','documents','related','assistance','started','anything','else','morning','afternoon','evening','back','quickly','much','very','just','really','great','good','your','they','them','their','been','being','were','could','should','more','some','other','than','legal','end','may','new','way','work','working','making','make','total','generated','april','january','february','march','june','july','august','september','october','november','december','democratic','democrat','republican','legislators','representatives','senators','name','arizona','california','colorado','connecticut','florida','illinois','indiana','iowa','kansas','kentucky','louisiana','maine','maryland','massachusetts','michigan','minnesota','mississippi','missouri','nebraska','jersey','mexico','york','carolina','dakota','ohio','oklahoma','oregon','pennsylvania','island','tennessee','texas','utah','vermont','wisconsin','wyoming','north','south','west','county','speaker','majority','minority','whip','leader','president','tem','tempore','pres','maj','min','ldr','asst','assistant','deputy','pro','floor']);
-        // Strip parenthetical metadata (party, district, county info) before extracting name words
-        // e.g., "(R - District 96, Catawba)" or "(D - District 114, Buncombe)" → removed
-        const chunkClean = chunkTrimmed.replace(/\([^)]*\)/g, ' ');
-        const words = chunkClean.match(/[A-Za-z\u00C0-\u024F][A-Za-z\u00C0-\u024F'-]{1,}/g) || [];
-        const nameWords = words.filter(w => {
-            if (/^[A-Z]{2}$/.test(w) && stateAbbrevs.has(w)) return false;
-            if (/^[a-z]{2}$/.test(w) && stateAbbrevs.has(w.toUpperCase())) return false;
-            if (skipWords.has(w.toLowerCase())) return false;
-            if (/^(SH|SS|HD|SD|CD)$/i.test(w)) return false;
-            return true;
-        });
-        if (nameWords.length === 0) return;
+        // A district code that names a real seat: the code has already put the member on the list
+        if (hasRealCode(chunkTrimmed)) return;
 
-        const distInChunk = chunkClean.match(/\b[A-Z]{2}[-\s]?\d{1,2}[A-Za-z]?\b/i) || chunkClean.match(/[A-Z]{2}[-\s]?S[HS][-\s]?\d+[A-Za-z]?/i) || chunkClean.match(/\b(?:HD|SD|CD)[-\s]?\d{1,3}[A-Za-z]?\b/i);
-        if (distInChunk) return;
+        // A district written with the name: "(AR-01)", "(HD-80)", "(R - District 96, Catawba)", "| NC-02 |", "CD-5 Gooden"
+        const detail = parenText + ' ' + (chunkNoParens.includes('|') ? chunkNoParens.substring(chunkNoParens.indexOf('|')) : '') + ' ' + ((chunkNoParens.match(/\b(?:CD|district|dist\.?)[-\s#]*\d{1,3}[A-Za-z]?\b/gi) || []).join(' '));
+        const districts = [];
+        for (const m of detail.matchAll(/\b([A-Z]{2})[-\s]?(\d{1,2}|AL)\b/g)) if (house[m[1]]) districts.push({type: 'cd', st: m[1], d: normDist(m[2])});
+        for (const m of detail.matchAll(/\b(HD|SD|CD)[-\s]?(\d{1,3}[A-Za-z]?)\b/gi)) districts.push({type: m[1].toLowerCase(), d: normDist(m[2])});
+        for (const m of detail.matchAll(/\bdist(?:rict)?\.?[-\s#]*(\d{1,3}[A-Za-z]?)\b/gi)) districts.push({type: 'any', d: normDist(m[1])});
+        // ...or a district with a name: "(Chittenden-1)", "(9th Middlesex)", "| Third Middlesex |", "(AK SD-C)"
+        const namedDetail = /[A-Za-z]{2}/.test(detail) ? namedDistrictsIn(detail, true) : [];
+        function narrowByDistrict(results) {
+            if (namedDetail.length) {
+                const hit = results.filter(r => r.chamberType && namedDetail.some(h => h.places.some(pl => pl.key === `${r.state}-${r.chamberType}` && pl.d === String(r.distNum))));
+                if (hit.length) return hit;
+            }
+            for (const dd of districts) {
+                const hit = results.filter(r => {
+                    const rd = r.distNum === undefined ? null : String(r.distNum).toUpperCase();
+                    if (dd.type === 'cd' && dd.st) return isUSHouse(r) && r.state === dd.st && (rd === dd.d || (rd === 'AL' && (dd.d === '0' || dd.d === '1')));
+                    if (dd.type === 'cd') return isUSHouse(r) && rd === dd.d;
+                    if (dd.type === 'hd') return isStateHouse(r) && rd === dd.d;
+                    if (dd.type === 'sd') return isStateSenate(r) && rd === dd.d;
+                    return rd === dd.d;
+                });
+                if (hit.length) return hit;
+            }
+            return null;
+        }
 
-        // If chunk says "Speaker" and we have a state hint, prefer the actual Speaker over other same-state-house matches
-        const isSpeakerChunk = /\bSpeaker\b/i.test(chunk) && stateHint && stateLeg[`${stateHint}-SH`] && stateSpeakers[`${stateHint}-SH`];
+        // If chunk says "Speaker", prefer the person who holds that title (the US House Speaker, a state House Speaker)
+        const speakerChunk = /\bSpeaker\b/i.test(chunk);
+        const isSpeakerChunk = speakerChunk && stateHint && stateLeg[`${stateHint}-SH`] && stateSpeakers[`${stateHint}-SH`];
         const speakerDist = isSpeakerChunk ? stateSpeakers[`${stateHint}-SH`] : null;
         function preferSpeakerIfAmbiguous(results) {
             if (!isSpeakerChunk || !results || results.length <= 1) return results;
@@ -3067,90 +4015,245 @@ function extractTargets(text) {
             return results;
         }
 
-        function filterByChamber(results) {
-            if (!chamberHint || !results.length) return preferSpeakerIfAmbiguous(results);
+        // Narrow a list of people with the same name to what the wording points to. Returns {list, ask}:
+        // ask is set when "Rep." or "Sen." with a state fits both a member of Congress and a state legislator.
+        // strict: when nobody fits the title, return nobody (the caller then looks further) instead of everybody.
+        function filterByChamber(results, strict) {
+            if (!results.length) return {list: results, ask: false};
+            const byDistrict = narrowByDistrict(results);
+            if (byDistrict) return {list: byDistrict, ask: false};
+            if (speakerChunk) {
+                const holders = results.filter(r => /^Speaker\b/.test(r.title || ''));
+                if (holders.length) return {list: holders, ask: false};
+            }
+            if (!chamberHint) return {list: preferSpeakerIfAmbiguous(results), ask: false};
             let filtered;
-            if (chamberHint === 'SH') filtered = results.filter(r => r.level && r.level.includes('State House'));
-            else if (chamberHint === 'SS') filtered = results.filter(r => r.level && r.level.includes('State Senate'));
-            else if (chamberHint === 'US-HOUSE') filtered = results.filter(r => r.level && r.level.startsWith('US House'));
-            else if (chamberHint === 'US-SEN') filtered = results.filter(r => r.level && r.level === 'US Senate');
-            else if (chamberHint === 'STATE-ANY') filtered = results.filter(r => r.level && (r.level.includes('State House') || r.level.includes('State Senate')));
-            const out = (filtered && filtered.length) ? filtered : results;
-            return preferSpeakerIfAmbiguous(out);
+            if (chamberGeneric && (chamberHint === 'SH' || chamberHint === 'SS')) {
+                const stateSide = results.filter(chamberHint === 'SH' ? isStateHouse : isStateSenate);
+                const fedSide = results.filter(chamberHint === 'SH' ? isUSHouse : isUSSenate);
+                if (stateSide.length && fedSide.length) {
+                    if (stateContext) return {list: preferSpeakerIfAmbiguous(stateSide), ask: false};
+                    if (fedContext) return {list: fedSide, ask: false};
+                    return {list: [...fedSide, ...stateSide], ask: true};
+                }
+                filtered = stateSide.length ? stateSide : fedSide;
+            }
+            else if (chamberHint === 'SH') filtered = results.filter(isStateHouse);
+            else if (chamberHint === 'SS') filtered = results.filter(isStateSenate);
+            else if (chamberHint === 'US-HOUSE') filtered = results.filter(isUSHouse);
+            else if (chamberHint === 'US-SEN') filtered = results.filter(isUSSenate);
+            else if (chamberHint === 'STATE-ANY') filtered = results.filter(r => isStateHouse(r) || isStateSenate(r));
+            const out = (filtered && filtered.length) ? filtered : (strict ? [] : results);
+            return {list: preferSpeakerIfAmbiguous(out), ask: false};
         }
 
-        if (nameWords.length >= 2) {
-            const possibleLast = nameWords[nameWords.length - 1];
-            const possibleFirst = nameWords[0];
-            // First try the full phrase as a hyphenated last name (e.g., "ocasio cortez" → "Ocasio-Cortez")
-            if (nameWords.length === 2) {
-                const hyphenated = nameWords[0] + '-' + nameWords[1];
-                let results = filterByChamber(findByLastName(hyphenated, stateHint, null));
-                if (results.length) { addOrDisambiguate(results, `${nameWords[0]} ${nameWords[1]}${stateHint ? ' (' + stateHint + ')' : ''}`); return; }
-                // Also try as "First Last" compound last name (e.g., "Cortez Masto" → last="Cortez Masto")
-                const compound = nameWords.join(' ');
-                results = filterByChamber(findByLastName(compound, stateHint, null));
-                if (results.length) { addOrDisambiguate(results, `${compound}${stateHint ? ' (' + stateHint + ')' : ''}`); return; }
+        // ---- Look each name up
+        const titleKind = /\b(senate|sens?\.?\b|senators?)\b/i.test(chunkNoParens) ? 'sen' : (/\b(house|reps?\.?\b|representatives?|congress\w*|cong\.)/i.test(chunkNoParens) ? 'rep' : null);
+        const fedKind = titleKind || (persistentChamberGeneric ? (persistentChamberGeneric === 'senate' ? 'sen' : 'rep') : (chamberHint === 'US-SEN' ? 'sen' : (chamberHint === 'US-HOUSE' ? 'rep' : null)));
+        // members of Congress among a list of people, narrowed by the title ("Sen." / "Rep.") and a district if given
+        function fedOf(results) {
+            let fed = results.filter(isFed);
+            const kind = fed.filter(fedKind === 'sen' ? isUSSenate : (fedKind === 'rep' ? isUSHouse : isFed));
+            if (kind.length) fed = kind;
+            return (fed.length && narrowByDistrict(fed)) || fed;
+        }
+        const withSt = (label, st) => label + (st ? ' (' + st + ')' : '');
+        // Two or more words that fit one person: a compound last name ("Wasserman Schultz", "De La Cruz",
+        // "Ocasio Cortez"), or first name + last name. st: the state to look in (null = everywhere);
+        // fedOnly: only members of Congress.
+        function fullName(g, st, fedOnly) {
+            const words = g.words, n = words.length;
+            const settle = (r, label) => {
+                if (fedOnly) return addOrDisambiguate(fedOf(r), label);
+                const f = filterByChamber(r);
+                return addOrDisambiguate(f.list, withSt(label, st), f.ask);
+            };
+            if (n < 2) {
+                if (g.initial) { const r = byLast(words[0], st, g.initial); if (r.length) return settle(preferExactLast(r, words[0]), `${g.initial}. ${words[0]}`); }
+                return false;
             }
-            let results = filterByChamber(findByLastName(possibleLast, stateHint, possibleFirst));
-            if (results.length) { addOrDisambiguate(results, `${possibleFirst} ${possibleLast}${stateHint ? ' (' + stateHint + ')' : ''}`); return; }
-            results = filterByChamber(findByLastName(possibleFirst, stateHint, null));
-            if (results.length) {
-                addOrDisambiguate(results, `${possibleFirst}${stateHint ? ' (' + stateHint + ')' : ''}`);
-                results = filterByChamber(findByLastName(possibleLast, stateHint, null));
-                if (results.length) addOrDisambiguate(results, `${possibleLast}${stateHint ? ' (' + stateHint + ')' : ''}`);
-                return;
+            for (let k = n; k >= 2; k--) {
+                const tail = words.slice(n - k), firstHint = k < n ? words[n - k - 1] : null;
+                for (const joined of (k === 2 ? [tail.join('-'), tail.join(' ')] : [tail.join(' ')])) {
+                    const r = byLast(joined, st, firstHint);
+                    if (r.length) return settle(r, (firstHint ? firstHint + ' ' : '') + tail.join(' '));
+                }
             }
-            results = filterByChamber(findByLastName(possibleLast, stateHint, null));
-            if (results.length) { addOrDisambiguate(results, `${possibleLast}${stateHint ? ' (' + stateHint + ')' : ''}`); return; }
-            for (let w of nameWords) {
-                results = filterByChamber(findByLastName(w, stateHint, null));
-                if (results.length) addOrDisambiguate(results, `${w}${stateHint ? ' (' + stateHint + ')' : ''}`);
+            const r = byLast(words[n - 1], st, words[0]);
+            if (r.length) return settle(r, `${words[0]} ${words[n - 1]}`);
+            return false;
+        }
+        // Last names on their own. opts:
+        //   strict   nobody fits the title in that state -> nobody (not everybody with that name there)
+        //   wide     nobody in that state by this name is a member of Congress -> members of Congress from anywhere
+        //            are part of the choice
+        //   wideAlways  ...also when somebody in that state is one (the state was only carried over from another
+        //            target: "Rep. Fitzpatrick PA-1, Rep. Evans" may be Evans of Pennsylvania or of Colorado)
+        //   wideIfFed  ...or when the one found in that state is a member of Congress ("KS-SH-57", then "Moran")
+        //   anywhere the state came with a member of Congress and nobody in Congress has this name -> state
+        //            legislators from anywhere are part of the choice too
+        //   fedOnly  only members of Congress, anywhere
+        // With a first word that matched nobody ("Hal Rogers" when the data says Harold), someone already on the
+        // list with that last name is somebody else, so they are left out of the choice.
+        function lastNames(g, st, opts) {
+            const words = g.words, n = words.length;
+            const one = (w, isLast) => {
+                let list, ask = false;
+                if (opts.fedOnly) list = fedOf(byLast(w, null, null));
+                else {
+                    const f = filterByChamber(byLast(w, st, null), opts.strict);
+                    list = f.list; ask = f.ask;
+                    const has = x => list.some(y => personKey(y) === personKey(x));
+                    if ((opts.wide && (opts.wideAlways || !list.some(isFed))) || (opts.wideIfFed && list.some(isFed))) {
+                        const fed = fedOf(byLast(w, null, null)).filter(x => !has(x));
+                        if (fed.length) { ask = ask || list.length > 0; list = [...list.filter(isFed), ...fed, ...list.filter(r => !isFed(r))]; }
+                    }
+                    if (opts.anywhere && list.length && !list.some(isFed)) {
+                        const others = filterByChamber(byLast(w, null, null), false).list.filter(x => !has(x));
+                        list = [...list, ...others];
+                    }
+                }
+                list = preferExactLast(list, w);
+                if (g.suffix && isLast) {
+                    // "Jones II", "Murphy Jr."
+                    const withSuffix = list.filter(r => new RegExp('[,\\s]' + g.suffix + '\\.?$').test(stripA(r.last)));
+                    if (withSuffix.length) list = withSuffix;
+                }
+                if (n >= 2) list = list.filter(c => !alreadyFound.has(personKey(c)));
+                return addOrDisambiguate(list, withSt(w, (st && list.length && list.every(r => r.state === st)) ? st : null), ask);
+            };
+            if (n === 1) return one(words[0], true);
+            const first = words[0], last = words[n - 1];
+            if (g.titled) {
+                // one title, one person: "Rep. French Hill" is Hill, even when French is somebody else's last name
+                if (one(last, true)) return true;
+                if (one(first, false)) return true;
+            } else {
+                if (one(first, false)) { one(last, true); return true; }
+                if (one(last, true)) return true;
             }
-        } else {
-            const name = nameWords[0];
-            let results = filterByChamber(findByLastName(name, stateHint, null));
-            if (results.length) { addOrDisambiguate(results, `${name}${stateHint ? ' (' + stateHint + ')' : ''}`); return; }
-            if (stateHint) {
-                results = filterByChamber(findByFirstName(name, stateHint));
-                if (results.length) { addOrDisambiguate(results, `${name} (${stateHint})`); return; }
+            let any = false;
+            for (const w of words) if (one(w, w === last)) any = true;
+            return any;
+        }
+        const inherited = hintFrom === 'carried' || hintFrom === 'global' || hintFrom === 'word';
+        // What kind of target the carried state came with: after "TX-09 Green" or "Collins (ME)" the next bare name
+        // is most likely a member of Congress, from any state. After "AZ HD-5 Smith" it is most likely an Arizona
+        // legislator, as long as nothing in the email names a member of Congress; if something does, the members of
+        // Congress with that name are part of the choice.
+        const carriedLevel = (weakCarry && hintFrom === 'carried') ? persistentLevel : null;
+        const sentencePiece = toks.some(t => !t.cap && notAName(t) && !remarkWords.has(t.lw));
+        let anyDone = false;
+        const missed = [];
+        listItemNow = aggressive && !sentencePiece;
+        lineNow = info.lineNo === undefined ? -1 : info.lineNo;
+        for (const g of groups) {
+            const st = stateHint;
+            // With only a weak hint of the state, a member of Congress with that full name comes first, wherever
+            // from: "Mike Lee" under "NC HD 12" is the senator, not the state senator Michael Lee. (Not when the email
+            // is about one state's legislature and names nobody in Congress.)
+            const fedFirst = !!st && weakCarry && hintFrom === 'carried' && !(carriedLevel === 'state' && !emailNamesCongress());
+            let done = (fedFirst && fullName(g, null, true)) || fullName(g, st, false);
+            // The state came from another line and the full name is not there: look for that member of Congress
+            // anywhere before settling for someone else with the same last name ("Adrian Smith" after a Colorado line)
+            if (!done && st && (inherited || hintFrom === 'heading')) done = fullName(g, null, true);
+            if (!done) {
+                if (st && inherited) {
+                    // In that state by title; else a member of Congress from anywhere ("TX-09 Green", then "Sen.
+                    // Collins"); else anyone with that name in that state, as before.
+                    done = lastNames(g, st, {strict: true, wide: (weakCarry && (carriedLevel !== 'state' || emailNamesCongress())) || g.words.length >= 2, wideAlways: weakCarry && hintFrom === 'carried', wideIfFed: weakCarry && hintFrom === 'carried', anywhere: carriedLevel === 'fed'}) || lastNames(g, null, {fedOnly: true}) || lastNames(g, st, {});
+                    // nobody there and nobody in Congress: the state was only a guess, so look everywhere
+                    if (!done && weakCarry) done = fullName(g, null, false) || lastNames(g, null, {});
+                } else {
+                    done = lastNames(g, st, {});
+                    if (!done && st && hintFrom === 'heading' && g.titled) done = lastNames(g, null, {fedOnly: true});
+                }
             }
+            if (!done && g.words.length === 1 && st && !(inherited && g.titled)) {
+                const byFirst = findByFirstName(g.words[0], st);
+                if (byFirst.length) { const f = filterByChamber(byFirst); done = addOrDisambiguate(f.list, withSt(g.words[0], st), f.ask); }
+            }
+            if (done) anyDone = true;
+            else missed.push(g);
+        }
+        listItemNow = false; lineNow = -1;
+        // An item with no state of its own that turned out to be from another state: the state above belonged to
+        // that one target, it is not a label for the rest of the list ("FL Moody; David Rouzer; Rep. Scott")
+        if (hintFrom === 'carried' && !persistentFromHeading && resolvedNow.some(p => p.state !== persistentStateHint)) persistentWeak = true;
+        if (levelPending && resolvedNow.length === 1) persistentLevel = isFed(resolvedNow[0]) ? 'fed' : 'state';
+        // A lower-case "or" / "me" read as a state code that led nowhere: it was the word after all
+        if (!anyDone && hintFrom === 'word' && !info.retried) {
+            const without = chunk.replace(new RegExp('(^|\\s)' + lowerWord + '(?=\\s|:|$)'), '$1' + ' '.repeat(lowerWord.length));
+            processChunk(without, aggressive, Object.assign({}, info, {retried: true, noLead: true}));
+            return;
+        }
+        // Say so when something that reads like a name matched nobody (it used to vanish without a word):
+        // a name with a title anywhere, any other name only in the list of targets and only when nothing else on
+        // the piece matched.
+        if (info.inTargets || missed.some(g => g.titled)) {
+            missed.forEach(g => {
+                const nameLike = g.toks.every(t => t.cap) && g.words.length <= 3 && (g.titled || (info.inTargets && !anyDone));
+                if (!nameLike) return;
+                if (!g.titled && toks.some(t => !t.cap && notAName(t) && !remarkWords.has(t.lw))) return;   // part of a sentence
+                const where = stateHint ? (inherited ? ` (looked in ${stateHint} and among members of Congress)` : ` in ${stateHint}`) : '';
+                addNote(`No match for "${chunk.replace(/\s+/g, ' ').trim()}"${where}.`);
+            });
         }
     }
 
     // Process target section chunks aggressively
     for (let ci = 0; ci < targetChunks.length; ci++) {
-        if (targetChunkResetIndices.has(ci)) { persistentStateHint = null; persistentChamberHint = null; }
-        processChunk(targetChunks[ci], true);
+        if (targetChunkResetIndices.has(ci)) { persistentStateHint = null; persistentFromHeading = false; persistentWeak = false; persistentLevel = null; persistentNamed = false; persistentChamberHint = null; persistentChamberGeneric = null; }
+        processChunk(targetChunks[ci].text, true, {listHead: targetChunks[ci].listHead, inTargets: hasTargetSection && !targetChunks[ci].quiet, lineNo: targetChunks[ci].lineNo});
     }
     // Process other lines conservatively
-    for (let line of otherLines) {
+    for (let oi = 0; oi < otherLines.length; oi++) {
+        const line = otherLines[oi];
         // Extract state hint from parenthetical content BEFORE stripping it
-        // e.g., "(CT-1)" → set state hint to CT; "(RI-23)" → RI
-        const parenStateMatch = line.match(/\(([A-Z]{2})[-\s]?\d/);
-        if (parenStateMatch && stateAbbrevs.has(parenStateMatch[1])) {
+        // e.g., "(CT-1)" -> set state hint to CT; "(RI-23)" -> RI
+        const parenStateMatch = line.match(/\(([A-Z]{2})[-\s]?(\d+)/);
+        if (parenStateMatch && stateAbbrevs.has(parenStateMatch[1]) && parenStateMatch[1] !== 'SD') {
             persistentStateHint = parenStateMatch[1];
+            persistentFromHeading = false;
+            persistentWeak = true;
+            persistentLevel = houseSeat(parenStateMatch[1], parenStateMatch[2]) ? 'fed' : null;
         }
-        let cl = line.replace(/^\s*\d+[\.\)]\s*/, '').replace(/^\s*[-*•]\s+/, '');
+        let cl = line.replace(/^\s*\d+[\.\)]\s*/, '').replace(/^\s*[-*\u2022]\s+/, '');
         // Strip common non-target prefixes; also clear persistent state hint since these signal a new context
         let forceAggressive = false;
         const alsoAddMatch = cl.match(/^(also\s+add(\s+\w+)?|plus|and also|additionally|don'?t\s+forget|also\s+need(\s+\w+)?|also\s+include|add)\s*:\s*/i);
         if (alsoAddMatch) {
             cl = cl.substring(alsoAddMatch[0].length);
             persistentStateHint = null;
+            persistentFromHeading = false;
+            persistentWeak = false;
+            persistentLevel = null;
+            persistentNamed = false;
             persistentChamberHint = null;
+            persistentChamberGeneric = null;
             forceAggressive = true;
         }
-        // "Also need from FL:" — strip prefix but keep state hint from inline state
+        // "Also need from FL:": strip prefix but keep state hint from inline state
         const alsoNeedFromMatch = cl.match(/^(also\s+need\s+from|also\s+from|from)\s+/i);
         if (alsoNeedFromMatch) {
             cl = cl.substring(alsoNeedFromMatch[0].length);
             forceAggressive = true;
         }
-        cl.split(/[,;]+/).map(s => s.trim()).filter(Boolean).forEach(chunk => processChunk(chunk, forceAggressive));
+        piecesOf(cl).forEach(c => processChunk(c.text, forceAggressive, {listHead: c.listHead, lineNo: otherNos[oi]}));
+    }
+    // Below a sign-off in an email with no "Targets" heading: only what plainly names a target is read. That is a
+    // piece with a title or a state code in it, or a line that is nothing but the name of a legislator who cannot
+    // be mistaken for the person signing ("Collins", "Susan Collins"). The signature itself stays out.
+    if (afterSignoffLines.length) {
+        persistentStateHint = null; persistentFromHeading = false; persistentWeak = false; persistentLevel = null; persistentNamed = false; persistentChamberHint = null; persistentChamberGeneric = null;
+        afterSignoffLines.forEach((line, ai) => {
+            const cl = line.replace(/^\s*\d+[\.\)]\s*/, '').replace(/^\s*[-*\u2022]\s+/, '');
+            const clear = isNameOnly(cl) && isClearlyTarget(cl);
+            piecesOf(cl).forEach(c => processChunk(c.text, true, {ownSignalOnly: true, clearTarget: clear, lineNo: afterSignoffNos[ai]}));
+        });
     }
 
-    return {found, ambiguous};
+    return {found, ambiguous, notes};
 }
 
 // Fix senator targets: only use Sn2 if both senators from same state are listed
